@@ -1956,7 +1956,7 @@ char *markdown_flatten(const document *doc) {
         }
     }
 
-    res[length + 1] = '\0';
+    res[length] = '\0';
     return res;
 }
 
