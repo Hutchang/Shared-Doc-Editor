@@ -1957,6 +1957,7 @@ char *markdown_flatten(const document *doc) {
     }
 
     res[length] = '\0';
+    markdown_increment_version(doc);
     return res;
 }
 
