@@ -2,6 +2,8 @@
 #define MARKDOWN_H
 #include <stdio.h>
 #include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 #include "document.h"  
 /**
  * The given file contains all the functions you will be required to complete. You are free to and encouraged to create
@@ -32,10 +34,35 @@ int markdown_code(document *doc, uint64_t version, size_t start, size_t end);
 int markdown_horizontal_rule(document *doc, uint64_t version, size_t pos);
 int markdown_link(document *doc, uint64_t version, size_t start, size_t end, const char *url);
 
+
+
 // === Utilities ===
 void markdown_print(const document *doc, FILE *stream);
 char *markdown_flatten(const document *doc);
 
 // === Versioning ===
 void markdown_increment_version(document *doc);
+
+chunk *find_chunk(document *doc, size_t pos, size_t *offset);
+
+typedef enum {
+    SUCCESS = 0,
+    OUTDATED_VERSION,
+    INVALID_POSITION,
+    EMPTY_CONTENT,
+    MEMORY_ERROR,
+    UNKNOWN_ERROR
+} markdown_status;
+
+const char *markdown_status_string(markdown_status status);
+
+bool has_newline(char *data, size_t length, bool rev);
+chunk *check_prev(bool *newline, bool *ordered, bool *unordered, chunk *node);
+chunk *check_next(bool *newline, bool *ordered, bool *unordered, chunk *node);
+
+void reorder_following(chunk *c, size_t count_start);
+
+chunk *chunk_init(void);
+
+
 #endif // MARKDOWN_H

@@ -1,13 +1,27 @@
 # TODO: make sure the rules for server client and markdown filled!
-CC := gcc
-CFLAGS := -Wall -Wextra
+CC       := gcc
+SRCDIR   := source
+LIBDIR   := libs
+CFLAGS   := -pthread -I$(LIBDIR)
 
-all: server client
+TARGETS  := server client
+OBJS     := server.o client.o markdown.o
 
-server: 
+.PHONY: all clean
 
-client:
+all: $(TARGETS)
 
-markdown.o:
+server: server.o markdown.o
+	$(CC) $(CFLAGS) -o $@ $^
+
+client: client.o markdown.o
+	$(CC) $(CFLAGS) -o $@ $^
+
+# build any .o from source/.c, knowing we need the public headers
+%.o: $(SRCDIR)/%.c $(LIBDIR)/markdown.h $(LIBDIR)/document.h
+	$(CC) $(CFLAGS) -c $< -o $@
 
 clean:
+	rm -f $(OBJS) $(TARGETS)
+
+

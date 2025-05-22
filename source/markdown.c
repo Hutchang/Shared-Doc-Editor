@@ -1,81 +1,1944 @@
 #include "../libs/markdown.h"
 
-#define SUCCESS 0 
+// #define SUCCESS 0
 
-// === Init and Free ===
-document *markdown_init(void) {
+
+// typedef enum {
+//     SUCCESS = 0,
+//     OUTDATED_VERSION,
+//     INVALID_POSITION,
+//     EMPTY_CONTENT,
+//     MEMORY_ERROR,
+//     UNKNOWN_ERROR
+// } markdown_status;
+
+chunk *chunk_init(void){
+    chunk *c = malloc(sizeof(chunk));
+    c->is_list = false;
+    c->num = -1;
+    c->data = NULL;
+    c->length = 0;
+    c->prev = NULL;
+    c->next = NULL;
+
+    return c;
+}
+
+chunk *find_chunk(document *doc, size_t position, size_t *offset_within_chunk){
+
+    if (!doc || position > doc->total_len){
+        *offset_within_chunk = position - doc->total_len; //overflow amount
+        return NULL;
+    }
+
+    if(position == doc->total_len){
+        *offset_within_chunk = doc->tail->length;
+        return doc->tail;
+    }
+
+    chunk *curr = doc->head;
+    size_t index = 0;
+
+    while (curr) {
+        if (position <= index + curr->length) {
+            // Found the chunk
+            *offset_within_chunk = position - index;
+            return curr;
+        }
+        index += curr->length;
+        curr = curr->next;
+    }
+
+    // Should not happen if total_len is correct
     return NULL;
 }
 
+bool has_newline(char *data, size_t length, bool rev){
+    if(!rev){
+        for(int i = 0; i < length; i++){
+            if(data[i] == '\n') return true;
+        }
+    }
+    else{
+        for(int i = length -1; i >= 0; i--){
+            if(data[i] == '\n') return true;
+        } 
+    }
+
+    return false;
+}
+
+chunk *check_prev(bool *newline, bool *ordered, bool *unordered, chunk *node){
+    *newline   = false;
+    *ordered   = false;
+    *unordered = false;
+
+    chunk *cur = node ? node->prev : NULL;
+
+    while(cur){
+        bool newline_found = has_newline(cur->data, cur->length, true);
+        if(cur->is_list){
+            if(cur->num > 0)  *ordered = true;
+            else *unordered = true;
+            return cur;
+        }
+        else if(newline_found){
+            *newline = true;
+            return cur;
+        }
+        else{
+            cur = cur->prev;
+        }
+    }
+
+    return NULL;
+}
+
+chunk *check_next(bool *newline, bool *ordered, bool *unordered, chunk *node){
+    *newline   = false;
+    *ordered   = false;
+    *unordered = false;
+
+    chunk *cur = node ? node->next : NULL;
+
+    while(cur){
+        bool newline_found = has_newline(cur->data, cur->length, false);
+        if(cur->is_list){
+            if(cur->num > 0)  *ordered = true;
+            else *unordered = true;
+            return cur;
+        }
+        else if(newline_found){
+            if(cur->next){
+                if(cur->next->is_list && cur->next->num > 1 && (cur->next->data)[0] != '\n'){
+                    *ordered = true;
+                    return cur;
+                }
+            }
+            *newline = true;
+            return cur;
+        }
+        else{
+            cur = cur->next;
+        }
+    }
+
+    return NULL;
+}
+
+//this is for new line added/new ordered_list added
+void reorder_following(chunk *c, size_t count_start){
+    bool newline;
+    bool ordered;
+    bool unordered;
+
+    chunk *following_chunk = check_next(&newline, &ordered, &unordered, c);
+    if (!following_chunk || newline || unordered) return;
+    if(ordered){
+        following_chunk->num = count_start + 1;
+    }
+
+    if(following_chunk->next){
+        reorder_following(following_chunk, count_start + 1);
+    }
+}
+
+const char *markdown_status_string(markdown_status status) {
+    switch (status) {
+        case SUCCESS: return "SUCCESS";
+        case OUTDATED_VERSION: return "OUTDATED_VERSION";
+        case INVALID_POSITION: return "INVALID_POSITION";
+        case EMPTY_CONTENT: return "EMPTY_CONTENT";
+        case MEMORY_ERROR: return "MEMORY_ERROR";
+        case UNKNOWN_ERROR: return "UNKNOWN_ERROR";
+        default: return "UNKNOWN_STATUS";
+    }
+}
+
+// === Init and Free ===
+document *markdown_init(void) {
+    document *doc = malloc(sizeof(document));
+    if (!doc) return NULL;
+
+    doc->head = NULL;
+    doc->tail = NULL;
+    doc->total_len = 0;
+    doc->current_version = 0;
+
+    doc->pending = NULL;
+    doc->pending_count = 0;
+    doc->pending_cap = 0;
+
+    doc->logs_head = NULL;
+    doc->logs_tail = NULL;
+
+    if (pthread_mutex_init(&doc->log_mutex, NULL) != 0) {
+        free(doc);
+        return NULL;
+    }
+
+    return doc;
+}
+
 void markdown_free(document *doc) {
-    (void)doc;
+    if (!doc) return;
+
+    // 1) Free all text chunks
+    chunk *c = doc->head;
+    while (c) {
+        chunk *next = c->next;
+        free(c->data);
+        free(c);
+        c = next;
+    }
+
+    // 2) Free any pending log entries
+    pthread_mutex_lock(&doc->log_mutex);
+    for (size_t i = 0; i < doc->pending_count; i++) {
+        edit_log_entry *e = &doc->pending[i];
+        free(e->user);
+        free(e->command);
+        if (e->reason) free(e->reason);
+    }
+    free(doc->pending);
+
+    // 3) Free the versioned logs
+    version_log *vl = doc->logs_head;
+    while (vl) {
+        version_log *next_vl = vl->next;
+        for (size_t i = 0; i < vl->count; i++) {
+            edit_log_entry *e = &vl->entries[i];
+            free(e->user);
+            free(e->command);
+            if (e->reason) free(e->reason);
+        }
+        free(vl->entries);
+        free(vl);
+        vl = next_vl;
+    }
+    pthread_mutex_unlock(&doc->log_mutex);
+
+    // 4) Destroy the mutex and free the document struct
+    pthread_mutex_destroy(&doc->log_mutex);
+    free(doc);
 }
 
 // === Edit Commands ===
 int markdown_insert(document *doc, uint64_t version, size_t pos, const char *content) {
-    (void)doc; (void)version; (void)pos; (void)content;
-    return SUCCESS;
+
+    if (version != doc->current_version) return OUTDATED_VERSION;
+    if (!content || content[0] == '\0') return EMPTY_CONTENT;
+    if (pos > doc->total_len) return INVALID_POSITION;
+
+    size_t len = strlen(content);
+
+    chunk *c = chunk_init();
+
+    c->data = malloc(len + 1); 
+    if (!c->data) {
+        free(c);
+        return MEMORY_ERROR;
+    }
+
+    memcpy(c->data, content, len);
+    c->data[len] = '\0';
+
+    c->length = len;
+    c->is_list = false;
+
+    // Case: empty document
+    if (doc->head == NULL) {
+        doc->head = c;
+        doc->tail = c;
+        doc->total_len = len;
+
+        return SUCCESS;
+    }
+
+    // case non empty
+    else{
+        size_t offset;
+        chunk *to_split = find_chunk(doc, pos, &offset);
+
+        // only the case if adding to the start of the document
+        if(offset == 0){
+            c->next = to_split;
+            to_split->prev = c;
+            if(doc->head == to_split){
+                doc->head = c;
+            }
+        }
+        // adding at end of chunk
+        else if(offset == to_split->length){
+            c->prev = to_split;
+            c->next = to_split->next;
+            if(c->next){
+                c->next->prev = c;
+            }
+            to_split->next = c;
+            if(doc->tail == to_split){
+                doc->tail = c;
+            }
+        }
+
+        else{
+            //initialise LHS chunk
+            chunk *lhs = chunk_init();
+            lhs->data = malloc(offset + 1);
+            memcpy(lhs->data, to_split->data, offset);
+            (lhs->data)[offset] = '\0';
+            lhs->length = offset;
+
+            // initialise RHS chunk
+            chunk *rhs = chunk_init();
+            rhs->data = malloc(to_split->length - offset + 1);
+            //may need to come back to check this the "to_split->data + offset" part
+            memcpy(rhs->data, to_split->data + offset, to_split->length - offset);
+            rhs->length = to_split->length - offset;
+            (rhs->data)[rhs->length] = '\0';
+
+            if(doc->head == to_split){
+                doc->head = lhs;
+            }
+            else {
+                to_split->prev->next = lhs;
+            }
+
+            if(doc->tail == to_split){
+                doc->tail = rhs;
+            }
+            else { 
+                to_split->next->prev = rhs;
+            }
+
+            // next connections
+            lhs->next = c;
+            c->next = rhs;
+            rhs->next = to_split->next;
+
+            //prev connections
+            rhs->prev = c;
+            c->prev = lhs;
+            lhs->prev = to_split->prev;
+
+            free(to_split->data);
+            free(to_split);
+            
+        }
+
+        doc->total_len += len;
+        return SUCCESS;
+
+
+    }
+    return UNKNOWN_ERROR;
 }
 
 int markdown_delete(document *doc, uint64_t version, size_t pos, size_t len) {
-    (void)doc; (void)version; (void)pos; (void)len;
+    // 1) validate inputs
+    if (version != doc->current_version)
+        return OUTDATED_VERSION;
+    if (len == 0)
+        return SUCCESS;
+    if (pos > doc->total_len)
+        return INVALID_POSITION;
+
+    // 2) locate start and end
+    size_t start_offset, end_offset;
+    chunk *start_chunk = find_chunk(doc, pos, &start_offset);
+    chunk *end_chunk   = find_chunk(doc, pos + len, &end_offset);
+    if (!start_chunk)
+        return INVALID_POSITION;
+
+    bool truncated = false;
+    size_t overflow = 0;
+    if(!end_chunk){
+        end_chunk = doc->tail;
+        overflow = end_offset;
+        end_offset = end_chunk->length;
+        truncated = true;
+    }
+
+    // 3) deletion entirely within one chunk?
+    if (start_chunk == end_chunk) {
+        size_t old_len = start_chunk->length;
+        size_t new_len = old_len - len;
+
+        char *new_data = malloc(new_len + 1);
+        if (!new_data) return MEMORY_ERROR;
+
+        // copy [0 .. start_offset)
+        memcpy(new_data, start_chunk->data, start_offset);
+        // copy [end_offset .. old_len)
+        memcpy(new_data + start_offset,
+               start_chunk->data + end_offset,
+               old_len - end_offset);
+        new_data[new_len] = '\0';
+
+        free(start_chunk->data);
+        start_chunk->data   = new_data;
+        start_chunk->length = new_len;
+
+        if(!truncated) doc->total_len -= len;
+        else doc->total_len -= old_len - start_offset;
+        return SUCCESS;
+    }
+
+    // 4) deletion spans multiple chunks
+    // 4a) build left fragment (if any)
+    chunk *lhs = NULL;
+    if (start_offset > 0) {
+        lhs = chunk_init();
+        if (!lhs) return MEMORY_ERROR;
+        lhs->length  = start_offset;
+        lhs->data    = malloc(lhs->length + 1);
+        if (!lhs->data) { free(lhs); return MEMORY_ERROR; }
+        memcpy(lhs->data, start_chunk->data, lhs->length);
+        lhs->data[lhs->length] = '\0';
+        lhs->is_list = false; // comeback to rectify when doing the list formatting stuff
+    }
+
+    // 4b) build right fragment (if any)
+    size_t end_chunk_len = end_chunk->length;
+    chunk *rhs = NULL;
+    if (end_offset < end_chunk_len) {
+        rhs = chunk_init();
+        if (!rhs) {
+            if (lhs) { free(lhs->data); free(lhs); }
+            return MEMORY_ERROR;
+        }
+        rhs->length  = end_chunk_len - end_offset;
+        rhs->data    = malloc(rhs->length + 1);
+        if (!rhs->data) { free(rhs); if (lhs) { free(lhs->data); free(lhs);} return MEMORY_ERROR; }
+        memcpy(rhs->data,
+               end_chunk->data + end_offset,
+               rhs->length);
+        rhs->data[rhs->length] = '\0';
+        rhs->is_list = false;
+    }
+
+    // 4c) remember neighbors of the span
+    chunk *before = start_chunk->prev;
+    chunk *after  = end_chunk->next;
+
+    bool ordered_found = false;
+    size_t ordered_num_found = 0;
+
+    // 4d) free all chunks from start_chunk through end_chunk
+    for (chunk *cur = start_chunk; cur != after; ) {
+        chunk *next = cur->next;
+        if(cur->is_list && cur->num > 0){
+            if(!ordered_found){
+                ordered_found = true;
+                ordered_num_found = cur->num;
+            }
+        }
+        free(cur->data);
+        free(cur);
+        cur = next;
+    }
+
+    // 4e) stitch lhs ↔ rhs back into the list
+    if (lhs) {
+        lhs->prev = before;
+        lhs->next = rhs ? rhs : after;
+        if (before) before->next = lhs;
+        else         doc->head = lhs;
+    }
+    if (rhs) {
+        rhs->next = after;
+        rhs->prev = lhs ? lhs : before;
+        if (after) after->prev = rhs;
+        else       doc->tail = rhs;
+    }
+    // if neither lhs nor rhs exist, the doc is now empty:
+    if (!lhs && !rhs) {
+        if (before) before->next = after;
+        else       doc->head = after;
+
+        if (after) after->prev = before;
+        else      doc->tail = before;
+    }
+
+    if (lhs && !rhs) {
+        if (after) after->prev = lhs;
+    }
+    if (rhs && !lhs) {
+        if (before) before->next = rhs;
+    }
+
+    if(ordered_found){
+        chunk *anchor = lhs ? lhs : before;
+        reorder_following(anchor, ordered_num_found-1);
+    }
+    // will need to consider the case that u delete the space between two lists forming 1!!!!
+
+    if(rhs) doc->total_len -= len;
+    else doc->total_len -= (len - overflow);
     return SUCCESS;
 }
 
 // === Formatting Commands ===
-int markdown_newline(document *doc, int version, int pos) {
-    (void)doc; (void)version; (void)pos;
+int markdown_newline(document *doc, uint64_t version, size_t pos) {
+    // 1) validate inputs
+    if (version != doc->current_version)
+        return OUTDATED_VERSION;
+    if (pos > doc->total_len)
+        return INVALID_POSITION;
+
+
+    size_t offset;
+    chunk *to_split = find_chunk(doc, pos, &offset);
+    if (!to_split) return INVALID_POSITION;
+
+    chunk *lhs;
+    chunk *rhs;
+
+    // pos == 0; can only happen at start of document
+    if(offset == 0){
+        char *new_data = malloc(to_split->length + 2); //+1 for null byte + 1 for newline
+        new_data[0] = '\n';
+        memcpy(new_data + 1, to_split->data, to_split->length + 1);
+        to_split->length += 1;
+        free(to_split->data);
+        to_split->data = new_data;
+    }
+
+    else if(offset == to_split->length){
+        to_split->data = realloc(to_split->data, to_split->length + 2);
+        to_split->length += 1;
+        (to_split->data)[to_split->length - 1] = '\n';
+        (to_split->data)[to_split->length] = '\0';
+
+    }
+
+    else{
+        lhs = chunk_init();
+        lhs->data = malloc(offset + 2); // +1 for null byte + 1 for newline
+        memcpy(lhs->data, to_split->data, offset);
+        (lhs->data)[offset] = '\n';
+        (lhs->data)[offset + 1] = '\0';
+        lhs->length = offset + 1;
+        if(to_split->is_list) lhs->is_list = true;
+        else                  lhs->is_list = false;
+
+        //crete rhs node
+        rhs = chunk_init();
+        // copy data
+        rhs->data = malloc(to_split->length - offset + 1);
+        rhs->length = to_split->length - offset;
+        memcpy(rhs->data, to_split->data + offset, rhs->length + 1);
+        (rhs->data)[rhs->length] = '\0';
+        rhs->is_list = false;
+        // delete old data
+        free(to_split->data);
+        // connect lhs and rhs into linked list
+
+        lhs->next = rhs;
+        rhs->next = to_split->next;
+
+        rhs->prev = lhs;
+        lhs->prev = to_split->prev;
+
+        if(to_split == doc->head) doc->head = lhs;
+        else to_split->prev->next = lhs;
+
+        if(doc->tail == to_split) doc->tail = rhs;
+        else to_split->next->prev = rhs;
+
+        // free to_split
+        free(to_split);
+
+    }
+
+    bool newline;
+    bool ordered;
+    bool unordered;
+
+    chunk *next_formatted;
+    //shouldnt happed
+    if(offset == 0){
+        next_formatted = check_next(&newline, &ordered, &unordered, to_split);
+    }  
+    else if (offset == to_split->length - 1){
+        next_formatted = check_next(&newline, &ordered, &unordered, to_split);
+    }
+    else {
+        next_formatted = check_next(&newline, &ordered, &unordered, lhs);
+    }
+
+    if(next_formatted && ordered){
+        if(next_formatted->num > 1){
+            next_formatted->num = 1;
+            reorder_following(next_formatted, 1); //only if the next instance of a list doesnt start at 1
+            // meaning the newline dirupted the current list
+        }
+    }
+
+
+
+    doc->total_len += 1;
     return SUCCESS;
 }
 
-int markdown_heading(document *doc, uint64_t version, int level, size_t pos) {
-    (void)doc; (void)version; (void)level; (void)pos;
+int markdown_heading(document *doc, uint64_t version, size_t level, size_t pos) {
+    // 1) validate inputs
+    if (version != doc->current_version)
+        return OUTDATED_VERSION;
+    if (pos > doc->total_len)
+        return INVALID_POSITION;
+
+
+    size_t offset;
+    bool newline_needed = true;
+    chunk *to_split = find_chunk(doc, pos, &offset);
+
+    bool newline;
+    bool ordered;
+    bool unordered;
+
+    chunk *next_formatted;
+    
+
+    // pos == 0; can only happen at start of document
+    if(offset == 0){
+        char *new_data = malloc(to_split->length + 2 + level + 1); // newline +1 for null byte +1 for space +level for level of header
+        new_data[0] = '\n';
+        for(int i = 0; i < level; i++){
+            new_data[i + 1] = '#'; // add header level
+        }
+        new_data[level + 1] = ' '; //add space
+        memcpy(new_data + level + 2, to_split->data, to_split->length + 1);
+        to_split->length += level + 2;
+        free(to_split->data);
+        to_split->data = new_data;
+        to_split->data[to_split->length] = '\0';
+    }
+
+    else if(offset == to_split->length){
+        if((to_split->data)[to_split->length - 1] == '\n'){
+            newline_needed = false;
+        }
+        chunk *c = chunk_init();
+        if(newline_needed){
+            c->data = malloc((1+level+1) + 1); //newline + header level + space + null byte
+            c->length = level + 2;
+            c->data[0] = '\n';
+            for(int i = 0; i < level; i++){
+                (c->data)[i + 1] = '#'; // add header level pushed back for newline
+            }
+        }
+        else{
+            c->data = malloc((level+1) + 1); //header level + space + null byte
+            c->length = level + 1;
+            for(int i = 0; i < level; i++){
+                (c->data)[i] = '#'; // add header level
+            }
+        }
+
+        (c->data)[c->length - 1] = ' ';
+        (c->data)[c->length] = '\0';
+        
+        c->next = to_split->next;
+        to_split->next = c;
+        c->prev = to_split;
+        // may need some carry on logic if to_split is part of a list
+
+        if(doc->tail == to_split) doc->tail = c;
+        
+        else if(c->next){
+            c->next->prev = c;
+        }
+
+    }
+
+    else{
+        chunk *lhs = chunk_init();
+        lhs->data = malloc(offset + 1); // +1 for null byte
+        memcpy(lhs->data, to_split->data, offset);
+        (lhs->data)[offset] = '\0';
+        lhs->length = offset;
+        if(to_split->is_list) lhs->is_list = true;
+        else                  lhs->is_list = false;
+
+        //crete rhs node
+        chunk *rhs = chunk_init();
+        // copy data
+        rhs->data = malloc(to_split->length - offset + 1);
+        rhs->length = to_split->length - offset;
+        memcpy(rhs->data, to_split->data + offset, rhs->length + 1);
+        (rhs->data)[rhs->length] = '\0';
+        rhs->is_list = false;
+
+
+        if((to_split->data)[offset - 1] == '\n'){
+            newline_needed = false;
+        }
+        chunk *c = chunk_init();
+        if(newline_needed){
+            c->data = malloc((1+level+1) + 1); //newline + header level + space + null byte
+            c->length = level + 2;
+            c->data[0] = '\n';
+            for(int i = 0; i < level; i++){
+                (c->data)[i + 1] = '#'; // add header level pushed back for newline
+            }
+        }
+        else{
+            c->data = malloc((level+1) + 1); //header level + space + null byte
+            c->length = level + 1;
+            for(int i = 0; i < level; i++){
+                (c->data)[i] = '#'; // add header level
+            }
+        }
+
+        (c->data)[c->length - 1] = ' ';
+        (c->data)[c->length] = '\0';
+        c->is_list = false;
+
+
+        // connect lhs and rhs into linked list and c inbetween
+        lhs->next = c;
+        c->next = rhs;
+        rhs->next = to_split->next;
+
+        rhs->prev = c;
+        c->prev = lhs;
+        lhs->prev = to_split->prev;
+
+        if(to_split == doc->head) doc->head = lhs;
+        else to_split->prev->next = lhs;
+
+        if(doc->tail == to_split) doc->tail = rhs;
+        else to_split->next->prev = rhs;
+
+        // free to_split
+        free(to_split->data);
+        free(to_split);
+
+        next_formatted = check_next(&newline, &ordered, &unordered, c);
+
+
+    }
+
+    
+    //shouldnt happed
+    if(offset == 0){
+        next_formatted = check_next(&newline, &ordered, &unordered, to_split);
+    }  
+    else if (offset == to_split->length){
+        next_formatted = check_next(&newline, &ordered, &unordered, to_split->next); //to_split->next = c
+    }
+
+    if(next_formatted && ordered){
+        if(next_formatted->num > 1){
+            next_formatted->num = 1;
+            reorder_following(next_formatted, 1); //only if the next instance of a list doesnt start at 0
+            // meaning the newline dirupted the current list
+        }
+    }
+
+    if(!newline_needed) doc->total_len += level + 1; //level + space
+    else doc->total_len += level + 2; // newline + level + space
     return SUCCESS;
 }
 
 int markdown_bold(document *doc, uint64_t version, size_t start, size_t end) {
-    (void)doc; (void)version; (void)start; (void)end;
+    // 1) validate inputs
+    if (version != doc->current_version)
+        return OUTDATED_VERSION;
+    if (start > doc->total_len || end > doc->total_len)
+        return INVALID_POSITION;
+
+    chunk *c1 = chunk_init();
+    chunk *c2 = chunk_init();
+
+    char *d1 = malloc(3);
+    d1[0] = '*';
+    d1[1] = '*';
+    d1[2] = '\0';
+    c1->data = d1;
+    c1->length = 2;
+
+    char *d2 = malloc(3);
+    d2[0] = '*';
+    d2[1] = '*';
+    d2[2] = '\0';
+    c2->data = d2;
+    c2->length = 2;
+
+    size_t offset;
+    chunk *to_split = find_chunk(doc, start, &offset);
+
+    // should only happen at the start of the docuemnt
+    if(offset == 0){
+        c1->next = to_split;
+        to_split->prev = c1;
+        doc->head = c1; 
+    }
+
+    else if(offset == to_split->length){
+        c1->prev = to_split;
+        c1->next = to_split->next;
+        if(c1->next) c1->next->prev = c1;
+        else doc->tail = c1;
+        to_split->next = c1; 
+    }
+
+    else{
+        chunk *lhs = chunk_init();
+        lhs->data = malloc(offset + 1); // +1 for null byte
+        memcpy(lhs->data, to_split->data, offset);
+        (lhs->data)[offset] = '\0';
+        lhs->length = offset;
+
+        //crete rhs node
+        chunk *rhs = chunk_init();
+        // copy data
+        rhs->data = malloc(to_split->length - offset + 1);
+        rhs->length = to_split->length - offset;
+        memcpy(rhs->data, to_split->data + offset, rhs->length + 1);
+        (rhs->data)[rhs->length] = '\0';
+
+        // connect lhs and rhs into linked list and c inbetween
+        lhs->next = c1;
+        c1->next = rhs;
+        rhs->next = to_split->next;
+
+        rhs->prev = c1;
+        c1->prev = lhs;
+        lhs->prev = to_split->prev;
+
+        if(to_split == doc->head) doc->head = lhs;
+        else to_split->prev->next = lhs;
+
+        if(doc->tail == to_split) doc->tail = rhs;
+        else to_split->next->prev = rhs;
+
+        // free to_split
+        free(to_split->data);
+        free(to_split);
+    }
+
+    to_split = find_chunk(doc, end + 2, &offset); // + 2 becuase i just inserted the other 2
+
+    // shouldn't happen
+    if(offset == 0){
+        c2->next = to_split;
+        to_split->prev = c2;
+        doc->head = c2; 
+        printf("error occured\n");
+    }
+
+    else if(offset == to_split->length){
+        c2->prev = to_split;
+        c2->next = to_split->next;
+        if(c2->next) c2->next->prev = c2;
+        else doc->tail = c2;
+        to_split->next = c2; 
+    }
+
+    else{
+        chunk *lhs2 = chunk_init();
+        lhs2->data = malloc(offset + 1); // +1 for null byte
+        memcpy(lhs2->data, to_split->data, offset);
+        (lhs2->data)[offset] = '\0';
+        lhs2->length = offset;
+
+        //crete rhs node
+        chunk *rhs2 = chunk_init();
+        // copy data
+        rhs2->data = malloc(to_split->length - offset + 1);
+        rhs2->length = to_split->length - offset;
+        memcpy(rhs2->data, to_split->data + offset, rhs2->length + 1);
+        (rhs2->data)[rhs2->length] = '\0';
+
+        // connect lhs and rhs into linked list and c inbetween
+        lhs2->next = c2;
+        c2->next = rhs2;
+        rhs2->next = to_split->next;
+
+        rhs2->prev = c2;
+        c2->prev = lhs2;
+        lhs2->prev = to_split->prev;
+
+        if(to_split == doc->head) doc->head = lhs2;
+        else to_split->prev->next = lhs2;
+
+        if(doc->tail == to_split) doc->tail = rhs2;
+        else to_split->next->prev = rhs2;
+
+        // free to_split
+        free(to_split->data);
+        free(to_split);
+    }
+
+
+    doc->total_len += 4;
+
     return SUCCESS;
 }
 
 int markdown_italic(document *doc, uint64_t version, size_t start, size_t end) {
-    (void)doc; (void)version; (void)start; (void)end;
+    // 1) validate inputs
+    if (version != doc->current_version)
+        return OUTDATED_VERSION;
+    if (start > doc->total_len || end > doc->total_len)
+        return INVALID_POSITION;
+
+    chunk *c1 = chunk_init();
+    chunk *c2 = chunk_init();
+
+    char *d1 = malloc(2);
+    d1[0] = '*';
+    d1[1] = '\0';
+    c1->data = d1;
+    c1->length = 1;
+
+    char *d2 = malloc(2);
+    d2[0] = '*';
+    d2[1] = '\0';
+    c2->data = d2;
+    c2->length = 1;
+
+    size_t offset;
+    chunk *to_split = find_chunk(doc, start, &offset);
+
+    // should only happen at the start of the docuemnt
+    if(offset == 0){
+        c1->next = to_split;
+        to_split->prev = c1;
+        doc->head = c1; 
+    }
+
+    else if(offset == to_split->length){
+        c1->prev = to_split;
+        c1->next = to_split->next;
+        if(c1->next) c1->next->prev = c1;
+        else doc->tail = c1;
+        to_split->next = c1; 
+    }
+
+    else{
+        chunk *lhs = chunk_init();
+        lhs->data = malloc(offset + 1); // +1 for null byte
+        memcpy(lhs->data, to_split->data, offset);
+        (lhs->data)[offset] = '\0';
+        lhs->length = offset;
+
+        //crete rhs node
+        chunk *rhs = chunk_init();
+        // copy data
+        rhs->data = malloc(to_split->length - offset + 1);
+        rhs->length = to_split->length - offset;
+        memcpy(rhs->data, to_split->data + offset, rhs->length + 1);
+        (rhs->data)[rhs->length] = '\0';
+
+        // connect lhs and rhs into linked list and c inbetween
+        lhs->next = c1;
+        c1->next = rhs;
+        rhs->next = to_split->next;
+
+        rhs->prev = c1;
+        c1->prev = lhs;
+        lhs->prev = to_split->prev;
+
+        if(to_split == doc->head) doc->head = lhs;
+        else to_split->prev->next = lhs;
+
+        if(doc->tail == to_split) doc->tail = rhs;
+        else to_split->next->prev = rhs;
+
+        // free to_split
+        free(to_split->data);
+        free(to_split);
+    }
+
+    to_split = find_chunk(doc, end + 1, &offset); // plus 1 for the same reason as bold insert
+
+    // shouldn't happen
+    if(offset == 0){
+        c2->next = to_split;
+        to_split->prev = c2;
+        doc->head = c2; 
+        printf("error occured\n");
+    }
+
+    else if(offset == to_split->length){
+        c2->prev = to_split;
+        c2->next = to_split->next;
+        if(c2->next) c2->next->prev = c2;
+        else doc->tail = c2;
+        to_split->next = c2; 
+    }
+
+    else{
+        chunk *lhs2 = chunk_init();
+        lhs2->data = malloc(offset + 1); // +1 for null byte
+        memcpy(lhs2->data, to_split->data, offset);
+        (lhs2->data)[offset] = '\0';
+        lhs2->length = offset;
+
+        //crete rhs node
+        chunk *rhs2 = chunk_init();
+        // copy data
+        rhs2->data = malloc(to_split->length - offset + 1);
+        rhs2->length = to_split->length - offset;
+        memcpy(rhs2->data, to_split->data + offset, rhs2->length + 1);
+        (rhs2->data)[rhs2->length] = '\0';
+
+        // connect lhs and rhs into linked list and c inbetween
+        lhs2->next = c2;
+        c2->next = rhs2;
+        rhs2->next = to_split->next;
+
+        rhs2->prev = c2;
+        c2->prev = lhs2;
+        lhs2->prev = to_split->prev;
+
+        if(to_split == doc->head) doc->head = lhs2;
+        else to_split->prev->next = lhs2;
+
+        if(doc->tail == to_split) doc->tail = rhs2;
+        else to_split->next->prev = rhs2;
+
+        // free to_split
+        free(to_split->data);
+        free(to_split);
+    }
+
+    doc->total_len += 2;
+
     return SUCCESS;
 }
 
 int markdown_blockquote(document *doc, uint64_t version, size_t pos) {
-    (void)doc; (void)version; (void)pos;
+    if (version != doc->current_version)
+        return OUTDATED_VERSION;
+    if (pos > doc->total_len)
+        return INVALID_POSITION;
+
+    size_t offset;
+    bool newline_needed = true;
+    chunk *to_split = find_chunk(doc, pos, &offset);
+    
+    chunk *c = chunk_init();
+    
+    // pos == 0; can only happen at start of document
+    if(offset == 0){
+        c->data = malloc(4); //+ for null byte + for space + newline + >
+        c->data[0] = '\n';
+        c->data[1] = '>';
+        c->data[2] =' ';
+        c->data[3] = '\0';
+    
+        c->length = 3;
+    
+        c->next = to_split;
+        to_split->prev = c;
+        doc->head = c;
+    }
+    
+    else if(offset == to_split->length){
+        if((to_split->data)[to_split->length - 1] == '\n'){
+                newline_needed = false;
+        }
+            
+        if(newline_needed){
+            c->data = malloc(4); //newline + > + space + null byte
+            c->length = 3;
+            c->data[0] = '\n';
+            c->data[1] = '>';
+    
+        }
+        else{
+            c->data = malloc(3); //> + space + null byte
+            c->length = 2;
+            c->data[0] = '>';
+        }
+    
+        (c->data)[c->length - 1] = ' ';
+        (c->data)[c->length] = '\0';
+            
+        c->next = to_split->next;
+        to_split->next = c;
+        c->prev = to_split;
+        // may need some carry on logic if to_split is part of a list
+    
+        if(doc->tail == to_split) doc->tail = c;
+            
+        else if(c->next){
+            c->next->prev = c;
+        }
+    
+    }
+    
+    else{
+        chunk *lhs = chunk_init();
+        lhs->data = malloc(offset + 1); // +1 for null byte
+        memcpy(lhs->data, to_split->data, offset);
+        (lhs->data)[offset] = '\0';
+        lhs->length = offset;
+    
+        //crete rhs node
+        chunk *rhs = chunk_init();
+        // copy data
+        rhs->data = malloc(to_split->length - offset + 1);
+        rhs->length = to_split->length - offset;
+        memcpy(rhs->data, to_split->data + offset, rhs->length + 1);
+        (rhs->data)[rhs->length] = '\0';
+    
+    
+        if((to_split->data)[offset - 1] == '\n'){
+            newline_needed = false;
+        }
+    
+        if(newline_needed){
+            c->data = malloc(4); //newline + > + space + null byte
+            c->length = 3;
+            c->data[0] = '\n';
+            c->data[1] = '>';
+        }
+        else{
+            c->data = malloc(3); //> + space + null byte
+            c->length = 2;
+            c->data[0] = '>';
+        }
+    
+        (c->data)[c->length - 1] = ' ';
+        (c->data)[c->length] = '\0';
+        c->is_list = false;
+        c->num = -1;
+    
+    
+        // connect lhs and rhs into linked list and c inbetween
+        lhs->next = c;
+        c->next = rhs;
+        rhs->next = to_split->next;
+    
+        rhs->prev = c;
+        c->prev = lhs;
+        lhs->prev = to_split->prev;
+    
+        if(to_split == doc->head) doc->head = lhs;
+        else to_split->prev->next = lhs;
+    
+        if(doc->tail == to_split) doc->tail = rhs;
+        else to_split->next->prev = rhs;
+    
+        // free to_split
+        free(to_split->data);
+        free(to_split);
+    
+    }
+    
+    if(!newline_needed) doc->total_len += 2; //> + space
+    else doc->total_len += 3; // newline + > + space
+
+    bool newline;
+    bool ordered;
+    bool unordered;
+
+    chunk *next_formatted = check_next(&newline, &ordered, &unordered, c);
+
+    if(next_formatted && ordered){
+        if(next_formatted->num > 1){
+            next_formatted->num = 1;
+            reorder_following(next_formatted, 1); //only if the next instance of a list doesnt start at 1
+            // meaning the newline dirupted the current list
+        }
+    }
+
     return SUCCESS;
 }
 
 int markdown_ordered_list(document *doc, uint64_t version, size_t pos) {
-    (void)doc; (void)version; (void)pos;
+    if (version != doc->current_version)
+        return OUTDATED_VERSION;
+    if (pos > doc->total_len)
+        return INVALID_POSITION;
+
+    size_t offset;
+    bool newline_needed = true;
+    chunk *to_split = find_chunk(doc, pos, &offset);
+    
+    chunk *c = chunk_init();
+    
+    // pos == 0; can only happen at start of document
+    if(offset == 0){
+        c->data = malloc(5); //+1 for null byte +1 for space +newline + num + dot
+        c->data[0] = '\n';
+        c->data[1] = ' ';
+        c->data[2] ='.';
+        c->data[3] = ' ';
+        c->data[4] = '\0';
+    
+        c->length = 4;
+    
+        c->next = to_split;
+        to_split->prev = c;
+        doc->head = c;
+    
+        c->is_list = true;
+    }
+    
+    else if(offset == to_split->length){
+        if((to_split->data)[to_split->length - 1] == '\n'){
+                newline_needed = false;
+        }
+            
+        if(newline_needed){
+            c->data = malloc(5); //newline + space + dot + space + null byte
+            c->length = 4;
+            c->data[0] = '\n';
+            c->data[1] = ' ';
+            c->data[2] = '.';
+    
+        }
+        else{
+            c->data = malloc(4); //dash + space + null byte
+            c->length = 3;
+            c->data[0] = ' ';
+            c->data[1] = '.';
+        }
+    
+        (c->data)[c->length - 1] = ' ';
+        (c->data)[c->length] = '\0';
+            
+        c->next = to_split->next;
+        to_split->next = c;
+        c->prev = to_split;
+        c->is_list = true;
+        // may need some carry on logic if to_split is part of a list
+    
+        if(doc->tail == to_split) doc->tail = c;
+            
+        else if(c->next){
+            c->next->prev = c;
+        }
+    
+    }
+    
+    else{
+        chunk *lhs = chunk_init();
+        lhs->data = malloc(offset + 1); // +1 for null byte
+        memcpy(lhs->data, to_split->data, offset);
+        (lhs->data)[offset] = '\0';
+        lhs->length = offset;
+    
+        //crete rhs node
+        chunk *rhs = chunk_init();
+        // copy data
+        rhs->data = malloc(to_split->length - offset + 1);
+        rhs->length = to_split->length - offset;
+        memcpy(rhs->data, to_split->data + offset, rhs->length + 1);
+        (rhs->data)[rhs->length] = '\0';
+    
+    
+        if((to_split->data)[offset - 1] == '\n'){
+            newline_needed = false;
+        }
+    
+        if(newline_needed){
+            c->data = malloc(5); //newline + space + dot + space + null byte
+            c->length = 4;
+            c->data[0] = '\n';
+            c->data[1] = ' ';
+            c->data[2] = '.';
+        }
+        else{
+            c->data = malloc(4); //dash + space + null byte
+            c->length = 3;
+            c->data[0] = ' ';
+            c->data[1] = '.';
+        }
+    
+        (c->data)[c->length - 1] = ' ';
+        (c->data)[c->length] = '\0';
+        c->is_list = true;
+    
+    
+        // connect lhs and rhs into linked list and c inbetween
+        lhs->next = c;
+        c->next = rhs;
+        rhs->next = to_split->next;
+    
+        rhs->prev = c;
+        c->prev = lhs;
+        lhs->prev = to_split->prev;
+    
+        if(to_split == doc->head) doc->head = lhs;
+        else to_split->prev->next = lhs;
+    
+        if(doc->tail == to_split) doc->tail = rhs;
+        else to_split->next->prev = rhs;
+    
+        // free to_split
+        free(to_split->data);
+        free(to_split);
+    
+    }
+    
+    if(!newline_needed) doc->total_len += 3; //num + dot + space
+    else doc->total_len += 4; // newline + num + dot + space
+
+    bool newline;
+    bool ordered;
+    bool unordered;
+
+    chunk *anchor = c;
+    if(!newline_needed) anchor = c->prev;
+
+    chunk *previous = check_prev(&newline, &ordered, &unordered, anchor);
+
+    if(newline || previous == NULL || unordered){
+        c->num = 1;
+    }
+    else if(ordered){
+        c->num = previous->num + 1;
+    }
+
+    chunk *next_formatted = check_next(&newline, &ordered, &unordered, c);
+
+    if(next_formatted && ordered){
+        next_formatted->num = c->num + 1;
+        reorder_following(next_formatted, next_formatted->num); //only if the next instance of a list doesnt start at 0
+        // meaning the newline dirupted the current list
+        
+    }
+    
     return SUCCESS;
 }
 
 int markdown_unordered_list(document *doc, uint64_t version, size_t pos) {
-    (void)doc; (void)version; (void)pos;
+    // 1) validate inputs
+    if (version != doc->current_version)
+        return OUTDATED_VERSION;
+    if (pos > doc->total_len)
+        return INVALID_POSITION;
+
+
+    size_t offset;
+    bool newline_needed = true;
+    chunk *to_split = find_chunk(doc, pos, &offset);
+
+    chunk *c = chunk_init();
+
+    // pos == 0; can only happen at start of document
+    if(offset == 0){
+        c->data = malloc(4); //+1 for null byte +1 for space +newline + dash
+        c->data[0] = '\n';
+        c->data[1] = '-';
+        c->data[2] =' ';
+        c->data[3] = '\0';
+
+        c->length = 3;
+
+        c->next = to_split;
+        to_split->prev = c;
+        doc->head = c;
+
+        c->is_list = true;
+    }
+
+    else if(offset == to_split->length){
+        if((to_split->data)[to_split->length - 1] == '\n'){
+            newline_needed = false;
+        }
+        
+        if(newline_needed){
+            c->data = malloc(4); //newline + dash + space + null byte
+            c->length = 3;
+            c->data[0] = '\n';
+            c->data[1] = '-';
+
+        }
+        else{
+            c->data = malloc(3); //dash + space + null byte
+            c->length = 2;
+            c->data[0] = '-';
+        }
+
+        (c->data)[c->length - 1] = ' ';
+        (c->data)[c->length] = '\0';
+        
+        c->next = to_split->next;
+        to_split->next = c;
+        c->prev = to_split;
+        c->is_list = true;
+        // may need some carry on logic if to_split is part of a list
+
+        if(doc->tail == to_split) doc->tail = c;
+        
+        else if(c->next){
+            c->next->prev = c;
+        }
+
+    }
+
+    else{
+        chunk *lhs = chunk_init();
+        lhs->data = malloc(offset + 1); // +1 for null byte
+        memcpy(lhs->data, to_split->data, offset);
+        (lhs->data)[offset] = '\0';
+        lhs->length = offset;
+
+        //crete rhs node
+        chunk *rhs = chunk_init();
+        // copy data
+        rhs->data = malloc(to_split->length - offset + 1);
+        rhs->length = to_split->length - offset;
+        memcpy(rhs->data, to_split->data + offset, rhs->length + 1);
+        (rhs->data)[rhs->length] = '\0';
+
+
+        if((to_split->data)[offset - 1] == '\n'){
+            newline_needed = false;
+        }
+
+        if(newline_needed){
+            c->data = malloc(4); //newline + dash + space + null byte
+            c->length = 3;
+            c->data[0] = '\n';
+            c->data[1] = '-';
+        }
+        else{
+            c->data = malloc(3); //dash + space + null byte
+            c->length = 2;
+            c->data[0] = '-';
+        }
+
+        (c->data)[c->length - 1] = ' ';
+        (c->data)[c->length] = '\0';
+        c->is_list = true;
+
+
+        // connect lhs and rhs into linked list and c inbetween
+        lhs->next = c;
+        c->next = rhs;
+        rhs->next = to_split->next;
+
+        rhs->prev = c;
+        c->prev = lhs;
+        lhs->prev = to_split->prev;
+
+        if(to_split == doc->head) doc->head = lhs;
+        else to_split->prev->next = lhs;
+
+        if(doc->tail == to_split) doc->tail = rhs;
+        else to_split->next->prev = rhs;
+
+        // free to_split
+        free(to_split->data);
+        free(to_split);
+
+    }
+
+    if(!newline_needed) doc->total_len += 2; //dash + space
+    else doc->total_len += 3; // newline + dash + space
     return SUCCESS;
 }
 
 int markdown_code(document *doc, uint64_t version, size_t start, size_t end) {
-    (void)doc; (void)version; (void)start; (void)end;
+    // 1) validate inputs
+    if (version != doc->current_version)
+        return OUTDATED_VERSION;
+    if (start > doc->total_len || end > doc->total_len)
+        return INVALID_POSITION;
+
+    chunk *c1 = chunk_init();
+    chunk *c2 = chunk_init();
+
+    char *d1 = malloc(2);
+    d1[0] = '\'';
+    d1[1] = '\0';
+    c1->data = d1;
+    c1->length = 1;
+
+    char *d2 = malloc(2);
+    d2[0] = '\'';
+    d2[1] = '\0';
+    c2->data = d2;
+    c2->length = 1;
+
+    size_t offset;
+    chunk *to_split = find_chunk(doc, start, &offset);
+
+    // should only happen at the start of the docuemnt
+    if(offset == 0){
+        c1->next = to_split;
+        to_split->prev = c1;
+        doc->head = c1; 
+    }
+
+    else if(offset == to_split->length){
+        c1->prev = to_split;
+        c1->next = to_split->next;
+        if(c1->next) c1->next->prev = c1;
+        else doc->tail = c1;
+        to_split->next = c1; 
+    }
+
+    else{
+        chunk *lhs = chunk_init();
+        lhs->data = malloc(offset + 1); // +1 for null byte
+        memcpy(lhs->data, to_split->data, offset);
+        (lhs->data)[offset] = '\0';
+        lhs->length = offset;
+
+        //crete rhs node
+        chunk *rhs = chunk_init();
+        // copy data
+        rhs->data = malloc(to_split->length - offset + 1);
+        rhs->length = to_split->length - offset;
+        memcpy(rhs->data, to_split->data + offset, rhs->length + 1);
+        (rhs->data)[rhs->length] = '\0';
+
+        // connect lhs and rhs into linked list and c inbetween
+        lhs->next = c1;
+        c1->next = rhs;
+        rhs->next = to_split->next;
+
+        rhs->prev = c1;
+        c1->prev = lhs;
+        lhs->prev = to_split->prev;
+
+        if(to_split == doc->head) doc->head = lhs;
+        else to_split->prev->next = lhs;
+
+        if(doc->tail == to_split) doc->tail = rhs;
+        else to_split->next->prev = rhs;
+
+        // free to_split
+        free(to_split->data);
+        free(to_split);
+    }
+
+    to_split = find_chunk(doc, end + 1, &offset); // plus 1 to account for new ' character
+
+    // shouldn't happen
+    if(offset == 0){
+        c2->next = to_split;
+        to_split->prev = c2;
+        doc->head = c2; 
+        printf("error occured\n");
+    }
+
+    else if(offset == to_split->length){
+        c2->prev = to_split;
+        c2->next = to_split->next;
+        if(c2->next) c2->next->prev = c2;
+        else doc->tail = c2;
+        to_split->next = c2; 
+    }
+
+    else{
+        chunk *lhs2 = chunk_init();
+        lhs2->data = malloc(offset + 1); // +1 for null byte
+        memcpy(lhs2->data, to_split->data, offset);
+        (lhs2->data)[offset] = '\0';
+        lhs2->length = offset;
+
+        //crete rhs node
+        chunk *rhs2 = chunk_init();
+        // copy data
+        rhs2->data = malloc(to_split->length - offset + 1);
+        rhs2->length = to_split->length - offset;
+        memcpy(rhs2->data, to_split->data + offset, rhs2->length + 1);
+        (rhs2->data)[rhs2->length] = '\0';
+
+        // connect lhs and rhs into linked list and c inbetween
+        lhs2->next = c2;
+        c2->next = rhs2;
+        rhs2->next = to_split->next;
+
+        rhs2->prev = c2;
+        c2->prev = lhs2;
+        lhs2->prev = to_split->prev;
+
+        if(to_split == doc->head) doc->head = lhs2;
+        else to_split->prev->next = lhs2;
+
+        if(doc->tail == to_split) doc->tail = rhs2;
+        else to_split->next->prev = rhs2;
+
+        // free to_split
+        free(to_split->data);
+        free(to_split);
+    }
+
+
+    doc->total_len += 2;
     return SUCCESS;
 }
 
 int markdown_horizontal_rule(document *doc, uint64_t version, size_t pos) {
-    (void)doc; (void)version; (void)pos;
+    if (version != doc->current_version)
+        return OUTDATED_VERSION;
+    if (pos > doc->total_len)
+        return INVALID_POSITION;
+
+    size_t offset;
+    bool newline_needed = true;
+    bool back_newline_needed = true;
+    chunk *to_split = find_chunk(doc, pos, &offset);
+    
+    chunk *c = chunk_init();
+    
+    // pos == 0; can only happen at start of document
+    if(offset == 0){
+        if(to_split->next && (to_split->next->data)[0] == '\n'){
+            back_newline_needed = false;
+        }
+        if(back_newline_needed){
+            c->data = malloc(6); //newline + 3 dashes + newline + null byte
+            c->data[0] = '\n';
+            c->data[1] = '-';
+            c->data[2] ='-';
+            c->data[3] ='-';
+            c->data[4] = '\n'; 
+            c->data[5] = '\0';
+            c->length = 5;
+        }
+        else{
+            c->data = malloc(5); //newline + 3 dashes + null byte
+            c->data[0] = '\n';
+            c->data[1] = '-';
+            c->data[2] ='-';
+            c->data[3] ='-';
+            c->data[4] = '\0';
+            c->length = 4;
+        }
+    
+        c->next = to_split;
+        to_split->prev = c;
+        doc->head = c; // because offset should only equal 0 when start of document
+    }
+    
+    else if(offset == to_split->length){
+        if((to_split->data)[to_split->length - 1] == '\n'){
+            newline_needed = false;
+        }
+        if(to_split->next && (to_split->next->data)[0] == '\n'){
+            back_newline_needed = false;
+        }
+            
+        if(newline_needed && back_newline_needed){
+            c->data = malloc(6); //newline + 3 dashes + newline + null byte
+            c->data[0] = '\n';
+            c->data[1] = '-';
+            c->data[2] ='-';
+            c->data[3] ='-';
+            c->data[4] = '\n'; 
+            c->data[5] = '\0';
+            c->length = 5;
+    
+        }
+        else if (!newline_needed && back_newline_needed) {
+            c->data = malloc(5); // 3 dashes + newline + null byte
+            c->data[0] = '-';
+            c->data[1] ='-';
+            c->data[2] ='-';
+            c->data[3] = '\n'; 
+            c->data[4] = '\0';
+            c->length = 4;
+        }
+
+        else if (newline_needed && !back_newline_needed){
+            c->data = malloc(5); //newline + 3 dashes + null byte
+            c->data[0] = '\n';
+            c->data[1] = '-';
+            c->data[2] ='-';
+            c->data[3] ='-';
+            c->data[4] = '\0';
+            c->length = 4;
+        }
+        else{
+           c->data = malloc(4); //3 dashes + null byte
+            c->data[0] = '-';
+            c->data[1] ='-';
+            c->data[2] ='-';
+            c->data[3] = '\0';
+            c->length = 3; 
+        }
+            
+        c->next = to_split->next;
+        to_split->next = c;
+        c->prev = to_split;
+    
+        if(doc->tail == to_split) doc->tail = c;
+            
+        else if(c->next){
+            c->next->prev = c;
+        }
+    
+    }
+    
+    else{
+        chunk *lhs = chunk_init();
+        lhs->data = malloc(offset + 1); // +1 for null byte
+        memcpy(lhs->data, to_split->data, offset);
+        (lhs->data)[offset] = '\0';
+        lhs->length = offset;
+        if(to_split->is_list) lhs->is_list = true;
+        else                  lhs->is_list = false;
+    
+        //crete rhs node
+        chunk *rhs = chunk_init();
+        // copy data
+        rhs->data = malloc(to_split->length - offset + 1);
+        rhs->length = to_split->length - offset;
+        memcpy(rhs->data, to_split->data + offset, rhs->length + 1);
+        (rhs->data)[rhs->length] = '\0';
+        rhs->is_list = false;
+    
+    
+        if((to_split->data)[offset - 1] == '\n'){
+            newline_needed = false;
+        }
+        if((to_split->data)[offset] == '\n'){
+            back_newline_needed = false;
+        }
+    
+        if(newline_needed && back_newline_needed){
+            c->data = malloc(6); //newline + 3 dashes + newline + null byte
+            c->data[0] = '\n';
+            c->data[1] = '-';
+            c->data[2] ='-';
+            c->data[3] ='-';
+            c->data[4] = '\n'; 
+            c->data[5] = '\0';
+            c->length = 5;
+    
+        }
+        else if (!newline_needed && back_newline_needed) {
+            c->data = malloc(5); // 3 dashes + newline + null byte
+            c->data[0] = '-';
+            c->data[1] ='-';
+            c->data[2] ='-';
+            c->data[3] = '\n'; 
+            c->data[4] = '\0';
+            c->length = 4;
+        }
+
+        else if (newline_needed && !back_newline_needed){
+            c->data = malloc(5); //newline + 3 dashes + null byte
+            c->data[0] = '\n';
+            c->data[1] = '-';
+            c->data[2] ='-';
+            c->data[3] ='-';
+            c->data[4] = '\0';
+            c->length = 4;
+        }
+        else{
+           c->data = malloc(4); //3 dashes + null byte
+            c->data[0] = '-';
+            c->data[1] ='-';
+            c->data[2] ='-';
+            c->data[3] = '\0';
+            c->length = 3; 
+        }
+        c->is_list = false;
+        c->num = -1;
+    
+    
+        // connect lhs and rhs into linked list and c inbetween
+        lhs->next = c;
+        c->next = rhs;
+        rhs->next = to_split->next;
+    
+        rhs->prev = c;
+        c->prev = lhs;
+        lhs->prev = to_split->prev;
+    
+        if(to_split == doc->head) doc->head = lhs;
+        else to_split->prev->next = lhs;
+    
+        if(doc->tail == to_split) doc->tail = rhs;
+        else to_split->next->prev = rhs;
+    
+        // free to_split
+        free(to_split->data);
+        free(to_split);
+    
+    }
+    
+    if(!newline_needed) doc->total_len += 2; //> + space
+    else doc->total_len += 3; // newline + > + space
+
+    bool newline;
+    bool ordered;
+    bool unordered;
+
+    chunk *next_formatted = check_next(&newline, &ordered, &unordered, c);
+
+    if(next_formatted && ordered){
+        if(next_formatted->num > 1){
+            next_formatted->num = 1;
+            reorder_following(next_formatted, 1); //only if the next instance of a list doesnt start at 1
+            // meaning the newline dirupted the current list
+        }
+    }
     return SUCCESS;
 }
 
 int markdown_link(document *doc, uint64_t version, size_t start, size_t end, const char *url) {
-    (void)doc; (void)version; (void)start; (void)end; (void)url;
+    // 1) validate inputs
+    if (version != doc->current_version)
+        return OUTDATED_VERSION;
+    if (start > doc->total_len || end > doc->total_len || start >= end)
+        return INVALID_POSITION;
+
+    chunk *c1 = chunk_init();
+    chunk *c2 = chunk_init();
+
+    size_t len = strlen(url);
+
+    char *d1 = malloc(2);
+    d1[0] = '[';
+    d1[1] = '\0';
+    c1->data = d1;
+    c1->length = 1;
+
+    char *d2 = malloc(len + 3 + 1); // 3 brackets + link + null byte
+    d2[0] = ']';
+    d2[1] = '(';
+    memcpy(d2 + 2, url, len);
+    c2->data = d2;
+    c2->length = 3 + len;
+    c2->data[c2->length - 1] = ')';
+    c2->data[c2->length] = '\0';
+
+    size_t offset;
+    chunk *to_split = find_chunk(doc, start, &offset);
+
+    // should only happen at the start of the docuemnt
+    if(offset == 0){
+        c1->next = to_split;
+        to_split->prev = c1;
+        doc->head = c1; 
+    }
+
+    else if(offset == to_split->length){
+        c1->prev = to_split;
+        c1->next = to_split->next;
+        if(c1->next) c1->next->prev = c1;
+        else doc->tail = c1;
+        to_split->next = c1; 
+    }
+
+    else{
+        chunk *lhs = chunk_init();
+        lhs->data = malloc(offset + 1); // +1 for null byte
+        memcpy(lhs->data, to_split->data, offset);
+        (lhs->data)[offset] = '\0';
+        lhs->length = offset;
+        if(to_split->is_list) lhs->is_list = true;
+        else                  lhs->is_list = false;
+
+        //crete rhs node
+        chunk *rhs = chunk_init();
+        // copy data
+        rhs->data = malloc(to_split->length - offset + 1);
+        rhs->length = to_split->length - offset;
+        memcpy(rhs->data, to_split->data + offset, rhs->length + 1);
+        (rhs->data)[rhs->length] = '\0';
+        rhs->is_list = false;
+
+        // connect lhs and rhs into linked list and c inbetween
+        lhs->next = c1;
+        c1->next = rhs;
+        rhs->next = to_split->next;
+
+        rhs->prev = c1;
+        c1->prev = lhs;
+        lhs->prev = to_split->prev;
+
+        if(to_split == doc->head) doc->head = lhs;
+        else to_split->prev->next = lhs;
+
+        if(doc->tail == to_split) doc->tail = rhs;
+        else to_split->next->prev = rhs;
+
+        // free to_split
+        free(to_split->data);
+        free(to_split);
+    }
+
+    to_split = find_chunk(doc, end, &offset);
+
+    // shouldn't happen
+    if(offset == 0){
+        c2->next = to_split;
+        to_split->prev = c2;
+        doc->head = c2; 
+        printf("error occured\n");
+    }
+
+    else if(offset == to_split->length){
+        c2->prev = to_split;
+        c2->next = to_split->next;
+        if(c2->next) c2->next->prev = c2;
+        else doc->tail = c2;
+        to_split->next = c2; 
+    }
+
+    else{
+        chunk *lhs2 = chunk_init();
+        lhs2->data = malloc(offset + 1); // +1 for null byte
+        memcpy(lhs2->data, to_split->data, offset);
+        (lhs2->data)[offset] = '\0';
+        lhs2->length = offset;
+        if(to_split->is_list) lhs2->is_list = true;
+        else                  lhs2->is_list = false;
+
+        //crete rhs node
+        chunk *rhs2 = chunk_init();
+        // copy data
+        rhs2->data = malloc(to_split->length - offset + 1);
+        rhs2->length = to_split->length - offset;
+        memcpy(rhs2->data, to_split->data + offset, rhs2->length + 1);
+        (rhs2->data)[rhs2->length] = '\0';
+        rhs2->is_list = false;
+
+        // connect lhs and rhs into linked list and c inbetween
+        lhs2->next = c2;
+        c2->next = rhs2;
+        rhs2->next = to_split->next;
+
+        rhs2->prev = c2;
+        c2->prev = lhs2;
+        lhs2->prev = to_split->prev;
+
+        if(to_split == doc->head) doc->head = lhs2;
+        else to_split->prev->next = lhs2;
+
+        if(doc->tail == to_split) doc->tail = rhs2;
+        else to_split->next->prev = rhs2;
+
+        // free to_split
+        free(to_split->data);
+        free(to_split);
+    }
+
+    doc->total_len += len + 4; // url length + []()
+
+
     return SUCCESS;
 }
 
 // === Utilities ===
 void markdown_print(const document *doc, FILE *stream) {
-    (void)doc; (void)stream;
+    if (!doc || !stream) return;
+
+    for (chunk *c = doc->head; c; c = c->next) {
+        if (c->is_list && c->num > 0) {
+            c->data[c->length - 3] = '0' + c->num;
+            fputs(c->data, stream);
+        }
+        else{
+            fputs(c->data, stream);
+        }
+    }
 }
 
 char *markdown_flatten(const document *doc) {
@@ -85,6 +1948,45 @@ char *markdown_flatten(const document *doc) {
 
 // === Versioning ===
 void markdown_increment_version(document *doc) {
-    (void)doc;
+    pthread_mutex_lock(&doc->log_mutex);
+
+    // 1) Move pending edits into a new version_log node
+    version_log *vl = malloc(sizeof *vl);
+    if (!vl) {
+        pthread_mutex_unlock(&doc->log_mutex);
+        return;  // or handle OOM
+    }
+    vl->version = doc->current_version + (doc->pending_count > 0);
+    vl->count   = doc->pending_count;
+    vl->entries = malloc(sizeof *vl->entries * vl->count);
+    if (vl->count && !vl->entries) {
+        free(vl);
+        pthread_mutex_unlock(&doc->log_mutex);
+        return;  // or handle OOM
+    }
+    // Copy all the pending entries into this version’s log
+    for (size_t i = 0; i < vl->count; i++) {
+        vl->entries[i] = doc->pending[i];
+    }
+    vl->next = NULL;
+
+    // 2) Append to the end of your version‐log linked list
+    if (doc->logs_tail) {
+        doc->logs_tail->next = vl;
+    } else {
+        doc->logs_head = vl;
+    }
+    doc->logs_tail = vl;
+
+    // 3) Increment the version number if there was at least one edit
+    if (doc->pending_count > 0) {
+        doc->current_version++;
+    }
+    // (Even if no edits were pending, you’ll still broadcast VERSION N as per spec)
+
+    // 4) Clear out the pending buffer
+    doc->pending_count = 0;
+
+    pthread_mutex_unlock(&doc->log_mutex);
 }
 
