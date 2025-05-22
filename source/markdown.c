@@ -1,4 +1,5 @@
 #include "../libs/markdown.h"
+#include <assert.h>
 
 // #define SUCCESS 0
 
@@ -110,9 +111,9 @@ chunk *check_next(bool *newline, bool *ordered, bool *unordered, chunk *node){
         }
         else if(newline_found){
             if(cur->next){
-                if(cur->next->is_list && cur->next->num > 1 && (cur->next->data)[0] != '\n'){
+                if(cur->next->is_list && cur->next->num > 0 && ((cur->next)->data)[0] != '\n'){
                     *ordered = true;
-                    return cur;
+                    return cur->next;
                 }
             }
             *newline = true;
@@ -227,7 +228,7 @@ void markdown_free(document *doc) {
 int markdown_insert(document *doc, uint64_t version, size_t pos, const char *content) {
 
     if (version != doc->current_version) return OUTDATED_VERSION;
-    if (!content || content[0] == '\0') return EMPTY_CONTENT;
+    if (!content || content[0] == '\0') return EMPTY_CONTENT; 
     if (pos > doc->total_len) return INVALID_POSITION;
 
     size_t len = strlen(content);
@@ -331,7 +332,7 @@ int markdown_insert(document *doc, uint64_t version, size_t pos, const char *con
 
 
     }
-    markdown_increment_version(doc);
+    //markdown_increment_version(doc);
     return UNKNOWN_ERROR;
 }
 
@@ -520,8 +521,6 @@ int markdown_newline(document *doc, uint64_t version, size_t pos) {
         (lhs->data)[offset] = '\n';
         (lhs->data)[offset + 1] = '\0';
         lhs->length = offset + 1;
-        if(to_split->is_list) lhs->is_list = true;
-        else                  lhs->is_list = false;
 
         //crete rhs node
         rhs = chunk_init();
@@ -530,7 +529,6 @@ int markdown_newline(document *doc, uint64_t version, size_t pos) {
         rhs->length = to_split->length - offset;
         memcpy(rhs->data, to_split->data + offset, rhs->length + 1);
         (rhs->data)[rhs->length] = '\0';
-        rhs->is_list = false;
         // delete old data
         free(to_split->data);
         // connect lhs and rhs into linked list
@@ -569,6 +567,13 @@ int markdown_newline(document *doc, uint64_t version, size_t pos) {
     }
 
     if(next_formatted && ordered){
+        // printf("next formatted num: %d\n", next_formatted->num);
+        // printf("%s\n", next_formatted->data);
+        // printf("%s\n", rhs->next->data);
+        // printf("%s\n", lhs->data);
+        // if(rhs->is_list == true){
+        //     printf("rhs is list\n");
+        // }
         if(next_formatted->num > 1){
             next_formatted->num = 1;
             reorder_following(next_formatted, 1); //only if the next instance of a list doesnt start at 1
@@ -1963,6 +1968,7 @@ char *markdown_flatten(const document *doc) {
 
 // === Versioning ===
 void markdown_increment_version(document *doc) {
+    doc->current_version++;
     pthread_mutex_lock(&doc->log_mutex);
 
     // 1) Move pending edits into a new version_log node
@@ -2005,3 +2011,106 @@ void markdown_increment_version(document *doc) {
     pthread_mutex_unlock(&doc->log_mutex);
 }
 
+
+// void test_foobar_helloworld(void) {
+//     printf("=== FOOBAR AND HELLOWORLD TEST ===\n\n");
+
+//     // Test 1: FooBar scenario - Delete entire string and insert new content
+//     printf("Test 1: Delete content and insert Foo + Bar\n");
+
+//     document *doc = markdown_init();
+//     assert(doc != NULL);
+
+//     // Add initial content
+//     assert(markdown_insert(doc, 0, 0, "Hello, World.") == 0);
+//     printf("Initial content: 'Hello, World.'\n");
+
+//     // Apply changes to solidify initial content
+//     //markdown_increment_version(doc);
+
+//     char *content = markdown_flatten(doc);
+//     printf("After initial insert: '%s'\n", content);
+//     assert(strcmp(content, "Hello, World.") == 0);
+//     free(content);
+
+//     assert(markdown_ordered_list(doc, 0, 2) == 0);
+//     content = markdown_flatten(doc);
+//     printf("%s\n", content);
+//     free(content);
+
+//     printf("\n\nnext update\n\n");
+
+//     assert(markdown_ordered_list(doc, 0, 0) == 0);
+//     content = markdown_flatten(doc);
+//     printf("%s\n", content);
+//     free(content);
+
+//     printf("\n\nnext update\n\n");
+
+//     assert(markdown_ordered_list(doc, 0, 5) == 0);
+//     content = markdown_flatten(doc);
+//     printf("%s\n", content);
+//     free(content);
+
+//     printf("\n\nnext update\n\n");
+
+//     assert(markdown_newline(doc, 0, 17) == 0);
+//     content = markdown_flatten(doc);
+//     printf("%s\n", content);
+//     free(content);
+
+//     printf("\n\nnext update\n\n");
+
+//     assert(markdown_ordered_list(doc, 0, 18) == 0);
+//     content = markdown_flatten(doc);
+//     printf("%s\n", content);
+//     free(content);
+
+//     printf("\n\nnext update\n\n");
+
+//     assert(markdown_newline(doc, 0, 15) == 0);
+//     content = markdown_flatten(doc);
+//     printf("%s\n", content);
+//     free(content);
+
+//     printf("\n\nnext update\n\n");
+
+//     assert(markdown_ordered_list(doc, 0, 16) == 0);
+//     content = markdown_flatten(doc);
+//     printf("%s\n", content);
+//     free(content);
+
+//     // Delete the entire content
+//     // assert(markdown_delete(doc, 0, 0, 13) == 0);
+//     // assert(doc->total_len == 0);
+//     // printf("Deleted 'Hello, World.' (13 chars)\n");
+//     // Insert Bar at position 0 (beginning of document)
+//     // assert(markdown_insert(doc, 0, 0, "Bar") == 0);
+//     // printf("Inserted 'Bar' at position 0\n");
+
+//     // // Insert Foo at position 0 (before Bar)
+//     // assert(markdown_insert(doc, 0, 0, "Foo") == 0);
+//     // printf("Inserted 'Foo' at position 0\n");
+
+//     // // Verify changes aren't applied yet
+//     // content = markdown_flatten(doc);
+//     // printf("Before version increment: '%s'\n", content);
+//     // assert(strcmp(content, "Hello, World.") != 0);
+//     // free(content);
+
+//     // printf("Incrementing version to apply changes...\n");
+//     // //markdown_increment_version(doc);
+
+//     // // Verify changes were applied correctly
+//     // content = markdown_flatten(doc);
+//     // printf("After version increment: '%s'\n", content);
+//     // assert(strcmp(content, "FooBar") == 0);
+//     // free(content);
+
+//     markdown_free(doc);
+// }
+
+
+// int main (void){
+//     test_foobar_helloworld();
+// }

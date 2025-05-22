@@ -13,7 +13,7 @@
 
 typedef struct chunk{
     bool            is_list;
-    size_t          num;
+    int             num;
     char            *data;      // pointer to a NUL-terminated buffer of size ≥ length
     size_t          length;    // number of valid bytes in data
     struct chunk    *prev;      // previous chunk in document
