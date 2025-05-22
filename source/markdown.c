@@ -331,6 +331,7 @@ int markdown_insert(document *doc, uint64_t version, size_t pos, const char *con
 
 
     }
+    markdown_increment_version(doc);
     return UNKNOWN_ERROR;
 }
 
@@ -1942,7 +1943,6 @@ void markdown_print(const document *doc, FILE *stream) {
 }
 
 char *markdown_flatten(const document *doc) {
-    markdown_increment_version(doc);
     size_t length = doc->total_len;
     char *res = malloc(length + 1);
 
