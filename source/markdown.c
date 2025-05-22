@@ -1942,7 +1942,19 @@ void markdown_print(const document *doc, FILE *stream) {
 }
 
 char *markdown_flatten(const document *doc) {
-    (void)doc;
+    size_t length = doc->total_len;
+    char *res = malloc(length);
+
+    size_t index - 0;
+
+    for (chunk *c = doc->head; c; c = c->next) {
+        if (c->is_list && c->num > 0) {
+            c->data[c->length - 3] = '0' + c->num;
+        }
+        for(int i = 0; i < c->length; c++){
+            res[index++] = (c->data)[i];
+        }
+    }
     return NULL;
 }
 

@@ -125,7 +125,7 @@ void *client_thread(void *arg) {
         // applying them to the document,
         // then return to waiting for more.
         while (true) {
-
+            break;
         }
 
     }
@@ -241,6 +241,7 @@ int main(int argc, char **argv) {
             continue;
         }
         client_connect(si.si_pid); 
+        break;
     }
 
     // shouldn't be reachable
