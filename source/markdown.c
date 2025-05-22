@@ -1942,6 +1942,7 @@ void markdown_print(const document *doc, FILE *stream) {
 }
 
 char *markdown_flatten(const document *doc) {
+    markdown_increment_version(doc);
     size_t length = doc->total_len;
     char *res = malloc(length + 1);
 
@@ -1957,7 +1958,6 @@ char *markdown_flatten(const document *doc) {
     }
 
     res[length] = '\0';
-    markdown_increment_version(doc);
     return res;
 }
 
