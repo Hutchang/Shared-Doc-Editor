@@ -1945,7 +1945,7 @@ char *markdown_flatten(const document *doc) {
     size_t length = doc->total_len;
     char *res = malloc(length);
 
-    size_t index - 0;
+    size_t index = 0;
 
     for (chunk *c = doc->head; c; c = c->next) {
         if (c->is_list && c->num > 0) {
@@ -1955,7 +1955,9 @@ char *markdown_flatten(const document *doc) {
             res[index++] = (c->data)[i];
         }
     }
-    return NULL;
+
+    res[length] = '\0';
+    return res;
 }
 
 // === Versioning ===
