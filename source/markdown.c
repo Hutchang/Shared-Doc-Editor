@@ -25,6 +25,7 @@ deleted_pos *del_init(size_t pos, size_t len){
 }
 
 chunk *find_chunk(document *doc, size_t position, size_t *offset_within_chunk){
+    *offset_within_chunk = 0;
 
     if (!doc || position > doc->total_len){
         *offset_within_chunk = position - doc->total_len; //overflow amount
@@ -968,6 +969,8 @@ int markdown_bold(document *doc, uint64_t version, size_t start, size_t end) {
         free(to_split->data);
         free(to_split);
     }
+    doc->total_len += 2;
+
 
     to_split = find_chunk(doc, end + 2, &offset); // + 2 becuase i just inserted the other 2
 
@@ -1023,7 +1026,7 @@ int markdown_bold(document *doc, uint64_t version, size_t start, size_t end) {
     }
 
 
-    doc->total_len += 4;
+    doc->total_len += 2;
 
     return SUCCESS;
 }
@@ -1102,6 +1105,7 @@ int markdown_italic(document *doc, uint64_t version, size_t start, size_t end) {
         free(to_split->data);
         free(to_split);
     }
+    doc->total_len += 1;
 
     to_split = find_chunk(doc, end + 1, &offset); // plus 1 for the same reason as bold insert
 
@@ -1156,7 +1160,7 @@ int markdown_italic(document *doc, uint64_t version, size_t start, size_t end) {
         free(to_split);
     }
 
-    doc->total_len += 2;
+    doc->total_len += 1;
 
     return SUCCESS;
 }
@@ -2014,7 +2018,8 @@ int markdown_link(document *doc, uint64_t version, size_t start, size_t end, con
         free(to_split);
     }
 
-    to_split = find_chunk(doc, end, &offset);
+    doc->total_len += 1;
+    to_split = find_chunk(doc, end + 1, &offset);
 
     // shouldn't happen
     if(offset == 0){
@@ -2070,7 +2075,7 @@ int markdown_link(document *doc, uint64_t version, size_t start, size_t end, con
         free(to_split);
     }
 
-    doc->total_len += len + 4; // url length + []()
+    doc->total_len += len + 3; // url length + []()
 
 
     return SUCCESS;
