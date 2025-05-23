@@ -866,6 +866,7 @@ int markdown_heading(document *doc, uint64_t version, size_t level, size_t pos) 
         // free to_split
         free(to_split->data);
         free(to_split);
+        to_split = NULL;
 
         next_formatted = check_next(&newline, &ordered, &unordered, c);
 
