@@ -1961,8 +1961,8 @@ int markdown_link(document *doc, uint64_t version, size_t start, size_t end, con
     memcpy(d2 + 2, url, len);
     c2->data = d2;
     c2->length = 3 + len;
-    c2->data[c2->length - 1] = ')';
-    c2->data[c2->length] = '\0';
+    c2->data[len + 2] = ')';
+    c2->data[len + 3] = '\0';
 
     size_t offset;
     chunk *to_split = find_chunk(doc, start, &offset);
@@ -2077,7 +2077,7 @@ int markdown_link(document *doc, uint64_t version, size_t start, size_t end, con
         free(to_split);
     }
 
-    doc->total_len += len + 4; // url length + []()
+    doc->total_len += len + 3; // url length + ]()
 
 
     return SUCCESS;
