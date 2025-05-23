@@ -357,11 +357,11 @@ fail:
 // === Edit Commands ===
 int markdown_insert(document *doc, uint64_t version, size_t pos, const char *content) {
 
-    size_t new_pos;
+    // size_t new_pos;
 
-    handle_single_cursor(doc, pos, &new_pos);
+    // handle_single_cursor(doc, pos, &new_pos);
 
-    pos = new_pos;
+    // pos = new_pos;
 
     if (version != doc->current_version) return OUTDATED_VERSION;
     if (!content || content[0] == '\0') return EMPTY_CONTENT; 
