@@ -1604,13 +1604,13 @@ int markdown_code(document *doc, uint64_t version, size_t start, size_t end) {
     chunk *c2 = chunk_init();
 
     char *d1 = malloc(2);
-    d1[0] = '\'';
+    d1[0] = '`';
     d1[1] = '\0';
     c1->data = d1;
     c1->length = 1;
 
     char *d2 = malloc(2);
-    d2[0] = '\'';
+    d2[0] = '`';
     d2[1] = '\0';
     c2->data = d2;
     c2->length = 1;
