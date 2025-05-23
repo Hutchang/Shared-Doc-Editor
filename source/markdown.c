@@ -2100,12 +2100,7 @@ void markdown_print(const document *doc, FILE *stream) {
 
 char *markdown_flatten(const document *doc) {
     document *prev_doc  = doc->previous_doc;
-    size_t length = 0;
-
-    for (chunk *c = doc->head; c; c = c->next) {
-        length += strlen(c->data);
-    }
-
+    size_t length = prev_doc->total_len;
     char *res = malloc(length + 1);
 
     size_t index = 0;
