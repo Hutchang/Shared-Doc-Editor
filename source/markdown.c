@@ -753,14 +753,15 @@ int markdown_heading(document *doc, uint64_t version, size_t level, size_t pos) 
 
     // pos == 0; can only happen at start of document
     if(offset == 0){
+
         char *new_data = malloc(to_split->length + 1 + level + 1); //  +1 for null byte +1 for space +level for level of header
         //new_data[0] = '\n';
         for(int i = 0; i < level; i++){
             new_data[i] = '#'; // add header level
         }
         new_data[level + 1] = ' '; //add space
-        memcpy(new_data + level + 2, to_split->data, to_split->length + 1);
-        to_split->length += level + 2;
+        memcpy(new_data + level + 1, to_split->data, to_split->length);
+        to_split->length += level + 1;
         free(to_split->data);
         to_split->data = new_data;
         to_split->data[to_split->length] = '\0';
