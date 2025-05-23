@@ -1668,6 +1668,7 @@ int markdown_code(document *doc, uint64_t version, size_t start, size_t end) {
         free(to_split);
     }
 
+    doc->total_len += 1;
     to_split = find_chunk(doc, end + 1, &offset); // plus 1 to account for new ' character
 
     // shouldn't happen
@@ -1722,7 +1723,7 @@ int markdown_code(document *doc, uint64_t version, size_t start, size_t end) {
     }
 
 
-    doc->total_len += 2;
+    doc->total_len += 1;
     return SUCCESS;
 }
 
@@ -1917,9 +1918,9 @@ int markdown_horizontal_rule(document *doc, uint64_t version, size_t pos) {
     
     }
     
-    if(!newline_needed) doc->total_len += 2; //> + space
-    else doc->total_len += 3; // newline + > + space
+    if(!newline_needed) doc->total_len += c->length;
 
+    
     bool newline;
     bool ordered;
     bool unordered;
