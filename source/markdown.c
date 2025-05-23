@@ -1320,20 +1320,20 @@ int markdown_ordered_list(document *doc, uint64_t version, size_t pos) {
     
     // pos == 0; can only happen at start of document
     if(offset == 0){
-        c->data = malloc(5); //+1 for null byte +1 for space +newline + num + dot
-        c->data[0] = '\n';
-        c->data[1] = ' ';
-        c->data[2] ='.';
-        c->data[3] = ' ';
-        c->data[4] = '\0';
+        c->data = malloc(4); //+1 for null byte +1 for space + num + dot
+        c->data[0] = ' ';
+        c->data[1] ='.';
+        c->data[2] = ' ';
+        c->data[3] = '\0';
     
-        c->length = 4;
+        c->length = 3;
     
         c->next = to_split;
         to_split->prev = c;
         doc->head = c;
     
         c->is_list = true;
+        newline_needed = false;
     }
     
     else if(offset == to_split->length){
@@ -1480,19 +1480,19 @@ int markdown_unordered_list(document *doc, uint64_t version, size_t pos) {
 
     // pos == 0; can only happen at start of document
     if(offset == 0){
-        c->data = malloc(4); //+1 for null byte +1 for space +newline + dash
-        c->data[0] = '\n';
-        c->data[1] = '-';
-        c->data[2] =' ';
-        c->data[3] = '\0';
+        c->data = malloc(3); //+1 for null byte +1 for space  + dash
+        c->data[0] = '-';
+        c->data[1] =' ';
+        c->data[2] = '\0';
 
-        c->length = 3;
+        c->length = 2;
 
         c->next = to_split;
         to_split->prev = c;
         doc->head = c;
 
         c->is_list = true;
+        newline_needed = false;
     }
 
     else if(offset == to_split->length){
@@ -2076,7 +2076,7 @@ int markdown_link(document *doc, uint64_t version, size_t start, size_t end, con
         free(to_split);
     }
 
-    doc->total_len += len + 3; // url length + []()
+    doc->total_len += len + 4; // url length + []()
 
 
     return SUCCESS;
