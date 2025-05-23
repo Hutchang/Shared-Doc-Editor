@@ -877,7 +877,7 @@ int markdown_heading(document *doc, uint64_t version, size_t level, size_t pos) 
     if(offset == 0){
         next_formatted = check_next(&newline, &ordered, &unordered, to_split);
     }  
-    else if (offset == to_split->length){
+    else if (to_split != NULL && offset == to_split->length){
         next_formatted = check_next(&newline, &ordered, &unordered, to_split->next); //to_split->next = c
     }
 
