@@ -279,6 +279,7 @@ document *document_clone(document *src) {
     dst->logs_tail      = NULL;
     dst->previous_doc   = NULL;
     dst->head_deleted   = NULL;
+    dst->pending        = NULL;
 
     // 3) Deep‐copy the chunk list
     dst->head = dst->tail = NULL;
@@ -2113,7 +2114,9 @@ char *markdown_flatten(const document *doc) {
 // === Versioning ===
 void markdown_increment_version(document *doc) {
     doc->current_version++;
-    markdown_free(doc->previous_doc);
+    if(doc->previous_doc){
+        markdown_free(doc->previous_doc);
+    }
     document *new_prev = document_clone(doc);
     doc->previous_doc = new_prev;
 
