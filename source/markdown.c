@@ -473,6 +473,12 @@ int markdown_insert(document *doc, uint64_t version, size_t pos, const char *con
 
 int markdown_delete(document *doc, uint64_t version, size_t pos, size_t len) {
 
+    size_t new_pos;
+
+    handle_single_cursor(doc, pos, &new_pos);
+
+    pos = new_pos;
+
     deleted_pos *del_section = del_init(pos, len);
 
     if(doc->head_deleted == NULL){
@@ -634,6 +640,12 @@ int markdown_delete(document *doc, uint64_t version, size_t pos, size_t len) {
 
 // === Formatting Commands ===
 int markdown_newline(document *doc, uint64_t version, size_t pos) {
+
+    size_t new_pos;
+
+    handle_single_cursor(doc, pos, &new_pos);
+
+    pos = new_pos;
     // 1) validate inputs
     if (version != doc->current_version)
         return OUTDATED_VERSION;
@@ -733,6 +745,11 @@ int markdown_newline(document *doc, uint64_t version, size_t pos) {
 }
 
 int markdown_heading(document *doc, uint64_t version, size_t level, size_t pos) {
+    size_t new_pos;
+
+    handle_single_cursor(doc, pos, &new_pos);
+
+    pos = new_pos;
     // 1) validate inputs
     if (version != doc->current_version)
         return OUTDATED_VERSION;
@@ -896,6 +913,14 @@ int markdown_heading(document *doc, uint64_t version, size_t level, size_t pos) 
 }
 
 int markdown_bold(document *doc, uint64_t version, size_t start, size_t end) {
+    size_t new_pos;
+    size_t new_end;
+    handle_single_cursor(doc, pos, &new_pos);
+    handle_single_cursor(doc, end, &new_end);
+    pos = new_pos;
+    end = new_end;
+    
+    
     // 1) validate inputs
     if (version != doc->current_version)
         return OUTDATED_VERSION;
@@ -1034,6 +1059,13 @@ int markdown_bold(document *doc, uint64_t version, size_t start, size_t end) {
 }
 
 int markdown_italic(document *doc, uint64_t version, size_t start, size_t end) {
+
+    size_t new_pos;
+    size_t new_end;
+    handle_single_cursor(doc, pos, &new_pos);
+    handle_single_cursor(doc, end, &new_end);
+    pos = new_pos;
+    end = new_end;
     // 1) validate inputs
     if (version != doc->current_version)
         return OUTDATED_VERSION;
@@ -1168,6 +1200,12 @@ int markdown_italic(document *doc, uint64_t version, size_t start, size_t end) {
 }
 
 int markdown_blockquote(document *doc, uint64_t version, size_t pos) {
+    size_t new_pos;
+
+    handle_single_cursor(doc, pos, &new_pos);
+
+    pos = new_pos;
+
     if (version != doc->current_version)
         return OUTDATED_VERSION;
     if (pos > doc->total_len)
@@ -1308,6 +1346,12 @@ int markdown_blockquote(document *doc, uint64_t version, size_t pos) {
 }
 
 int markdown_ordered_list(document *doc, uint64_t version, size_t pos) {
+    size_t new_pos;
+
+    handle_single_cursor(doc, pos, &new_pos);
+
+    pos = new_pos;
+
     if (version != doc->current_version)
         return OUTDATED_VERSION;
     if (pos > doc->total_len)
@@ -1466,6 +1510,12 @@ int markdown_ordered_list(document *doc, uint64_t version, size_t pos) {
 }
 
 int markdown_unordered_list(document *doc, uint64_t version, size_t pos) {
+    size_t new_pos;
+
+    handle_single_cursor(doc, pos, &new_pos);
+
+    pos = new_pos;
+
     // 1) validate inputs
     if (version != doc->current_version)
         return OUTDATED_VERSION;
@@ -1595,6 +1645,14 @@ int markdown_unordered_list(document *doc, uint64_t version, size_t pos) {
 }
 
 int markdown_code(document *doc, uint64_t version, size_t start, size_t end) {
+
+    size_t new_pos;
+    size_t new_end;
+    handle_single_cursor(doc, pos, &new_pos);
+    handle_single_cursor(doc, end, &new_end);
+    pos = new_pos;
+    end = new_end;
+
     // 1) validate inputs
     if (version != doc->current_version)
         return OUTDATED_VERSION;
@@ -1729,6 +1787,13 @@ int markdown_code(document *doc, uint64_t version, size_t start, size_t end) {
 }
 
 int markdown_horizontal_rule(document *doc, uint64_t version, size_t pos) {
+
+    size_t new_pos;
+
+    handle_single_cursor(doc, pos, &new_pos);
+
+    pos = new_pos;
+
     if (version != doc->current_version)
         return OUTDATED_VERSION;
     if (pos > doc->total_len)
@@ -1939,6 +2004,13 @@ int markdown_horizontal_rule(document *doc, uint64_t version, size_t pos) {
 }
 
 int markdown_link(document *doc, uint64_t version, size_t start, size_t end, const char *url) {
+    size_t new_pos;
+    size_t new_end;
+    handle_single_cursor(doc, pos, &new_pos);
+    handle_single_cursor(doc, end, &new_end);
+    pos = new_pos;
+    end = new_end;
+
     // 1) validate inputs
     if (version != doc->current_version)
         return OUTDATED_VERSION;
