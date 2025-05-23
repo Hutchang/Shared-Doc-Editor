@@ -49,6 +49,7 @@ typedef enum {
     SUCCESS = 0,
     OUTDATED_VERSION,
     INVALID_POSITION,
+    DELETED_POSITION,
     EMPTY_CONTENT,
     MEMORY_ERROR,
     UNKNOWN_ERROR
@@ -64,5 +65,10 @@ void reorder_following(chunk *c, size_t count_start);
 
 chunk *chunk_init(void);
 
+document *document_clone(document *src);
+
+void handle_single_cursor(document *doc, size_t pos, size_t *new_pos);
+
+bool inside_deleted_pos(document *doc, size_t pos);
 
 #endif // MARKDOWN_H

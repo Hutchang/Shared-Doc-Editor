@@ -36,7 +36,14 @@ typedef struct version_log {
     struct version_log              *next;
 } version_log;
 
-typedef struct {
+typedef struct deleted_pos {
+    size_t pos;
+    size_t len;
+    struct deleted_pos *next;
+
+} deleted_pos;
+
+typedef struct document{
     chunk                 *head;          // start of the doubly-linked list of chunks
     chunk                 *tail;          // end of the doubly-linked list
     size_t                total_len;     // total number of characters in the document
@@ -47,6 +54,8 @@ typedef struct {
     edit_log_entry        *pending;
     size_t                pending_count, pending_cap;
     pthread_mutex_t       log_mutex;     // protect pending + logs list
+    struct document       *previous_doc;
+    deleted_pos           *head_deleted;
 } document;
 
 // Functions from here onwards.

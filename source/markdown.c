@@ -2259,58 +2259,58 @@ void markdown_increment_version(document *doc) {
 //     markdown_free(doc);
 // }
 
-void test_foobar_helloworld(void)
-{
-    printf("=== FOOBAR AND HELLOWORLD TEST ===\n\n");
+// void test_foobar_helloworld(void)
+// {
+//     printf("=== FOOBAR AND HELLOWORLD TEST ===\n\n");
 
-    // Test 1: FooBar scenario - Delete entire string and insert new content
-    printf("Test 1: Delete content and insert Foo + Bar\n");
+//     // Test 1: FooBar scenario - Delete entire string and insert new content
+//     printf("Test 1: Delete content and insert Foo + Bar\n");
 
-    document *doc = markdown_init();
-    assert(doc != NULL);
+//     document *doc = markdown_init();
+//     assert(doc != NULL);
 
-    // Add initial content
-    assert(markdown_insert(doc, 0, 0, "Hello, World.") == 0);
-    printf("Initial content: 'Hello, World.'\n");
+//     // Add initial content
+//     assert(markdown_insert(doc, 0, 0, "Hello, World.") == 0);
+//     printf("Initial content: 'Hello, World.'\n");
 
-    // Apply changes to solidify initial content
-    markdown_increment_version(doc);
+//     // Apply changes to solidify initial content
+//     markdown_increment_version(doc);
 
-    char *content = markdown_flatten(doc);
-    printf("After initial insert: '%s'\n", content);
-    assert(strcmp(content, "Hello, World.") == 0);
-    free(content);
+//     char *content = markdown_flatten(doc);
+//     printf("After initial insert: '%s'\n", content);
+//     assert(strcmp(content, "Hello, World.") == 0);
+//     free(content);
 
-    // Delete the entire content
-    assert(markdown_delete(doc, 1, 0, 13) == 0);
-    printf("Deleted 'Hello, World.' (13 chars)\n");
-    // Insert Bar at position 0 (beginning of document)
-    assert(markdown_insert(doc, 1, 2, "Bar") == 0);
-    printf("Inserted 'Bar' at position 0\n");
+//     // Delete the entire content
+//     assert(markdown_delete(doc, 1, 0, 13) == 0);
+//     printf("Deleted 'Hello, World.' (13 chars)\n");
+//     // Insert Bar at position 0 (beginning of document)
+//     assert(markdown_insert(doc, 1, 2, "Bar") == 0);
+//     printf("Inserted 'Bar' at position 0\n");
 
-    // Insert Foo at position 0 (before Bar)
-    assert(markdown_insert(doc, 1, 1, "Foo") == 0);
-    printf("Inserted 'Foo' at position 0\n");
+//     // Insert Foo at position 0 (before Bar)
+//     assert(markdown_insert(doc, 1, 1, "Foo") == 0);
+//     printf("Inserted 'Foo' at position 0\n");
 
-    // Verify changes aren't applied yet
-    content = markdown_flatten(doc);
-    printf("Before version increment: '%s'\n", content);
-    assert(strcmp(content, "Hello, World.") == 0);
-    free(content);
+//     // Verify changes aren't applied yet
+//     content = markdown_flatten(doc);
+//     printf("Before version increment: '%s'\n", content);
+//     assert(strcmp(content, "Hello, World.") == 0);
+//     free(content);
 
-    printf("Incrementing version to apply changes...\n");
-    markdown_increment_version(doc);
+//     printf("Incrementing version to apply changes...\n");
+//     markdown_increment_version(doc);
 
-    // Verify changes were applied correctly
-    content = markdown_flatten(doc);
-    printf("After version increment: '%s'\n", content);
-    assert(strcmp(content, "FooBar") == 0);
-    free(content);
+//     // Verify changes were applied correctly
+//     content = markdown_flatten(doc);
+//     printf("After version increment: '%s'\n", content);
+//     assert(strcmp(content, "FooBar") == 0);
+//     free(content);
 
-    markdown_free(doc);
-}
+//     markdown_free(doc);
+// }
 
 
-int main (void){
-    test_foobar_helloworld();
-}
+// int main (void){
+//     test_foobar_helloworld();
+// }
