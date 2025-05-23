@@ -357,11 +357,11 @@ fail:
 // === Edit Commands ===
 int markdown_insert(document *doc, uint64_t version, size_t pos, const char *content) {
 
-    // size_t new_pos;
+    size_t new_pos;
 
-    // handle_single_cursor(doc, pos, &new_pos);
+    handle_single_cursor(doc, pos, &new_pos);
 
-    // pos = new_pos;
+    pos = new_pos;
 
     if (version != doc->current_version) return OUTDATED_VERSION;
     if (!content || content[0] == '\0') return EMPTY_CONTENT; 
@@ -1959,8 +1959,6 @@ int markdown_horizontal_rule(document *doc, uint64_t version, size_t pos) {
             c->data[3] = '\0';
             c->length = 3; 
         }
-        c->is_list = false;
-        c->num = -1;
     
     
         // connect lhs and rhs into linked list and c inbetween
@@ -1984,7 +1982,7 @@ int markdown_horizontal_rule(document *doc, uint64_t version, size_t pos) {
     
     }
     
-    if(!newline_needed) doc->total_len += c->length;
+    doc->total_len += c->length;
 
     
     bool newline;
