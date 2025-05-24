@@ -133,7 +133,7 @@ void handle_single_cursor(document *doc, size_t pos, size_t *new_pos){
     deleted_pos *curr = doc->head_deleted;
     *new_pos = pos;
     while (curr) {
-        if(curr->pos <= pos && pos <= (curr->pos + curr->len)){
+        if(curr->pos <= pos && pos < (curr->pos + curr->len)){
             *new_pos = curr->pos;
             break;
         }
