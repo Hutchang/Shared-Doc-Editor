@@ -2274,7 +2274,7 @@ void markdown_increment_version(document *doc) {
     chunk *cur = doc->head;
     while (cur) {
         chunk *next = cur->next;
-        if (cur->is_deleted) {
+        if (cur->to_delete) {
             // Accumulate length so we can adjust total_len
             removed += cur->length;
 
@@ -2292,7 +2292,7 @@ void markdown_increment_version(document *doc) {
     }
 
     doc->total_len -= removed;
-    
+
     doc->current_version++;
     if(doc->previous_doc){
         markdown_free(doc->previous_doc);
