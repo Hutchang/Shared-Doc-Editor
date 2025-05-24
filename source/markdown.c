@@ -1060,11 +1060,11 @@ int markdown_bold(document *doc, uint64_t version, size_t start, size_t end) {
 
 int markdown_italic(document *doc, uint64_t version, size_t start, size_t end) {
 
-    // size_t new_pos;
+    size_t new_pos;
     // size_t new_end;
-    // handle_single_cursor(doc, start, &new_pos);
+    handle_single_cursor(doc, start, &new_pos);
     // handle_single_cursor(doc, end, &new_end);
-    // start = new_pos;
+    start = new_pos;
     // end = new_end;
     // 1) validate inputs
     if (version != doc->current_version)
@@ -1646,7 +1646,7 @@ int markdown_unordered_list(document *doc, uint64_t version, size_t pos) {
 
 int markdown_code(document *doc, uint64_t version, size_t start, size_t end) {
 
-    // size_t new_pos;
+    size_t new_pos;
     // size_t new_end;
     // handle_single_cursor(doc, start, &new_pos);
     // handle_single_cursor(doc, end, &new_end);
