@@ -137,24 +137,9 @@ void handle_single_cursor(document *doc, size_t pos, size_t *new_pos){
             *new_pos = curr->pos;
             break;
         }
-        // else if (pos >= curr->pos + curr->len){
-        //     *new_pos -= curr->len;
-        // }
         curr = curr->next;
     }
 
-}
-
-void handle_insert_cursor(document *doc, size_t pos, size_t *new_pos){
-    deleted_pos *curr = doc->head_deleted;
-    *new_pos = pos;
-    while (curr) {
-        if(curr->pos <= pos && pos <= (curr->pos + curr->len)){
-            *new_pos = curr->pos;
-            break;
-        }
-        curr = curr->next;
-    }
 }
 
 bool inside_deleted_pos(document *doc, size_t pos){
@@ -372,7 +357,7 @@ int markdown_insert(document *doc, uint64_t version, size_t pos, const char *con
 
     size_t new_pos;
 
-    handle_insert_cursor(doc, pos, &new_pos);
+    handle_single_cursor(doc, pos, &new_pos);
 
     pos = new_pos;
 
@@ -927,11 +912,11 @@ int markdown_heading(document *doc, uint64_t version, size_t level, size_t pos) 
 
 int markdown_bold(document *doc, uint64_t version, size_t start, size_t end) {
     size_t new_pos;
-    // size_t new_end;
+    size_t new_end;
     handle_single_cursor(doc, start, &new_pos);
-    // handle_single_cursor(doc, end, &new_end);
+    handle_single_cursor(doc, end, &new_end);
     start = new_pos;
-    // end = new_end;
+    end = new_end;
     
     
     // 1) validate inputs
@@ -1073,12 +1058,12 @@ int markdown_bold(document *doc, uint64_t version, size_t start, size_t end) {
 
 int markdown_italic(document *doc, uint64_t version, size_t start, size_t end) {
 
-    // size_t new_pos;
-    // size_t new_end;
-    // handle_single_cursor(doc, start, &new_pos);
-    // handle_single_cursor(doc, end, &new_end);
-    // start = new_pos;
-    // end = new_end;
+    size_t new_pos;
+    size_t new_end;
+    handle_single_cursor(doc, start, &new_pos);
+    handle_single_cursor(doc, end, &new_end);
+    start = new_pos;
+    end = new_end;
     // 1) validate inputs
     if (version != doc->current_version)
         return OUTDATED_VERSION;
@@ -1659,12 +1644,12 @@ int markdown_unordered_list(document *doc, uint64_t version, size_t pos) {
 
 int markdown_code(document *doc, uint64_t version, size_t start, size_t end) {
 
-    //size_t new_pos;
-    //size_t new_end;
-    //handle_single_cursor(doc, start, &new_pos);
-    // handle_single_cursor(doc, end, &new_end);
-    //start = new_pos;
-    // end = new_end;
+    size_t new_pos;
+    size_t new_end;
+    handle_single_cursor(doc, start, &new_pos);
+    handle_single_cursor(doc, end, &new_end);
+    start = new_pos;
+    end = new_end;
 
     // 1) validate inputs
     if (version != doc->current_version)
