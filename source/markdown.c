@@ -6,7 +6,6 @@
 
 chunk *chunk_init(void){
     chunk *c = malloc(sizeof(chunk));
-    c->to_delete  = false;
     c->is_list = false;
     c->num = -1;
     c->data = NULL;
@@ -136,6 +135,9 @@ void handle_single_cursor(document *doc, size_t pos, size_t *new_pos){
     while (curr) {
         if(curr->pos <= pos && pos <= (curr->pos + curr->len)){
             *new_pos = curr->pos;
+        }
+        else if (pos >= curr->pos + curr->len){
+            *new_pos -= curr->len;
         }
         curr = curr->next;
     }
@@ -519,193 +521,111 @@ int markdown_delete(document *doc, uint64_t version, size_t pos, size_t len) {
 
     // 3) deletion entirely within one chunk?
     if (start_chunk == end_chunk) {
-        size_t old_len   = start_chunk->length;
-        size_t start_off = start_offset;
-        size_t end_off   = end_offset;   // = start_offset + len
+        size_t old_len = start_chunk->length;
+        size_t new_len = old_len - len;
 
-        // 1) Allocate up to three new chunks
-        chunk *lhs = NULL, *del = NULL, *rhs = NULL;
+        char *new_data = malloc(new_len + 1);
+        if (!new_data) return MEMORY_ERROR;
 
-        // 1a) Left side before the deletion
-        if (start_off > 0) {
-            lhs = chunk_init();
-            lhs->length  = start_off;
-            lhs->data    = malloc(lhs->length + 1);
-            memcpy(lhs->data, start_chunk->data, lhs->length);
-            lhs->data[lhs->length] = '\0';
-        }
+        // copy [0 .. start_offset)
+        memcpy(new_data, start_chunk->data, start_offset);
+        // copy [end_offset .. old_len)
+        memcpy(new_data + start_offset,
+               start_chunk->data + end_offset,
+               old_len - end_offset);
+        new_data[new_len] = '\0';
 
-        // 1b) The “to be deleted” middle chunk
-        del           = chunk_init();
-        del->length   = end_off - start_off;  // == len
-        del->data     = malloc(del->length + 1);
-        memcpy(del->data,
-            start_chunk->data + start_off,
-            del->length);
-        del->data[del->length] = '\0';
-        del->to_delete = true;   // new flag you’ll check later
-
-        // 1c) Right side after the deletion
-        if (end_off < old_len) {
-            rhs = chunk_init();
-            rhs->length  = old_len - end_off;
-            rhs->data    = malloc(rhs->length + 1);
-            memcpy(rhs->data,
-                start_chunk->data + end_off,
-                rhs->length);
-            rhs->data[rhs->length] = '\0';
-        }
-
-        // 2) Splice the three into the list in place of start_chunk
-        chunk *before = start_chunk->prev;
-        chunk *after  = start_chunk->next;
-
-        // Link before → lhs or before → del
-        if (lhs) {
-            lhs->prev = before;
-            lhs->next = del;
-            if (before) before->next = lhs;
-            else        doc->head    = lhs;
-        } else {
-            del->prev = before;
-            if (before) before->next = del;
-            else        doc->head    = del;
-        }
-
-        // Link del → rhs or del → after
-        del->next = rhs ? rhs : after;
-        if (rhs) {
-            rhs->prev = del;
-        } else if (after) {
-            after->prev = del;
-        } else {
-            doc->tail = del;
-        }
-
-        // If we have a rhs, finish linking it → after
-        if (rhs) {
-            rhs->next = after;
-            if (after) after->prev = rhs;
-            else       doc->tail    = rhs;
-        }
-
-        // 3) Free the old chunk
         free(start_chunk->data);
-        free(start_chunk);
+        start_chunk->data   = new_data;
+        start_chunk->length = new_len;
+
+        if(!truncated) doc->total_len -= len;
+        else doc->total_len -= old_len - start_offset;
         return SUCCESS;
     }
 
     // 4) deletion spans multiple chunks
     // 4a) build left fragment (if any)
-    size_t old1 = start_chunk->length;
-    size_t old2 = end_chunk->length;
-    size_t off1 = start_offset;
-    size_t off2 = end_offset;  // offset into end_chunk
-
-    // 1) Make lhs + del_start
-    chunk *lhs = NULL, *del_start;
-    if (off1 > 0) {
+    chunk *lhs = NULL;
+    if (start_offset > 0) {
         lhs = chunk_init();
-        lhs->length  = off1;
-        lhs->data    = malloc(off1+1);
-        memcpy(lhs->data, start_chunk->data, off1);
-        lhs->data[off1] = '\0';
+        if (!lhs) return MEMORY_ERROR;
+        lhs->length  = start_offset;
+        lhs->data    = malloc(lhs->length + 1);
+        if (!lhs->data) { free(lhs); return MEMORY_ERROR; }
+        memcpy(lhs->data, start_chunk->data, lhs->length);
+        lhs->data[lhs->length] = '\0';
+        lhs->is_list = false; // comeback to rectify when doing the list formatting stuff
     }
-    del_start = chunk_init();
-    del_start->length = old1 - off1;
-    del_start->data   = malloc(del_start->length+1);
-    memcpy(del_start->data,
-           start_chunk->data + off1,
-           del_start->length);
-    del_start->data[del_start->length] = '\0';
-    del_start->to_delete = true;
 
-    // 2) Make del_end + rhs
-    chunk *del_end, *rhs = NULL;
-    if (off2 > 0) {
-        del_end = chunk_init();
-        del_end->length = off2;
-        del_end->data   = malloc(off2+1);
-        memcpy(del_end->data,
-               end_chunk->data,
-               off2);
-        del_end->data[off2] = '\0';
-        del_end->to_delete = true;
-    } else {
-        // deletion reaches start of end_chunk
-        del_end = NULL;
-    }
-    if (off2 < old2) {
+    // 4b) build right fragment (if any)
+    size_t end_chunk_len = end_chunk->length;
+    chunk *rhs = NULL;
+    if (end_offset < end_chunk_len) {
         rhs = chunk_init();
-        rhs->length  = old2 - off2;
-        rhs->data    = malloc(rhs->length+1);
+        if (!rhs) {
+            if (lhs) { free(lhs->data); free(lhs); }
+            return MEMORY_ERROR;
+        }
+        rhs->length  = end_chunk_len - end_offset;
+        rhs->data    = malloc(rhs->length + 1);
+        if (!rhs->data) { free(rhs); if (lhs) { free(lhs->data); free(lhs);} return MEMORY_ERROR; }
         memcpy(rhs->data,
-               end_chunk->data + off2,
+               end_chunk->data + end_offset,
                rhs->length);
         rhs->data[rhs->length] = '\0';
+        rhs->is_list = false;
     }
 
-    // 3) Remember the neighbors
+    // 4c) remember neighbors of the span
     chunk *before = start_chunk->prev;
     chunk *after  = end_chunk->next;
-
-    // 4) Free the old endpoints
-    free(start_chunk->data);
-    free(start_chunk);
-    free(end_chunk->data);
-    free(end_chunk);
-
-    // 5) Splice everything:
-    //    before → lhs? → del_start → [middle chunks] → del_end? → rhs? → after
-
-    chunk *first_del = del_start;
-    if (lhs) {
-        lhs->prev = before;
-        lhs->next = del_start;
-        if (before) before->next = lhs;
-        else        doc->head = lhs;
-    } else {
-        del_start->prev = before;
-        if (before) before->next = del_start;
-        else        doc->head = del_start;
-    }
 
     bool ordered_found = false;
     size_t ordered_num_found = 0;
 
-    // link del_start → next chunk
-    chunk *cur = del_start;
-    // mark all original interior chunks deleted
-    while (cur->next && cur->next != after && cur->next != del_end) {
+    // 4d) free all chunks from start_chunk through end_chunk
+    for (chunk *cur = start_chunk; cur != after; ) {
+        chunk *next = cur->next;
         if(cur->is_list && cur->num > 0){
             if(!ordered_found){
                 ordered_found = true;
                 ordered_num_found = cur->num;
             }
         }
-        cur->to_delete = true;
-        cur = cur->next;
-
+        free(cur->data);
+        free(cur);
+        cur = next;
     }
 
-    // link into del_end (if any) or rhs
-    if (del_end) {
-        cur->next     = del_end;
-        del_end->prev = cur;
-        cur           = del_end;
+    // 4e) stitch lhs ↔ rhs back into the list
+    if (lhs) {
+        lhs->prev = before;
+        lhs->next = rhs ? rhs : after;
+        if (before) before->next = lhs;
+        else         doc->head = lhs;
     }
-
     if (rhs) {
-        cur->next = rhs;
-        rhs->prev = cur;
-        cur       = rhs;
+        rhs->next = after;
+        rhs->prev = lhs ? lhs : before;
+        if (after) after->prev = rhs;
+        else       doc->tail = rhs;
+    }
+    // if neither lhs nor rhs exist, the doc is now empty:
+    if (!lhs && !rhs) {
+        if (before) before->next = after;
+        else       doc->head = after;
+
+        if (after) after->prev = before;
+        else      doc->tail = before;
     }
 
-    // finally attach to after
-    cur->next = after;
-    if (after) after->prev = cur;
-    else       doc->tail   = cur;
-    
+    if (lhs && !rhs) {
+        if (after) after->prev = lhs;
+    }
+    if (rhs && !lhs) {
+        if (before) before->next = rhs;
+    }
 
     if(ordered_found){
         chunk *anchor = lhs ? lhs : before;
@@ -713,6 +633,8 @@ int markdown_delete(document *doc, uint64_t version, size_t pos, size_t len) {
     }
     // will need to consider the case that u delete the space between two lists forming 1!!!!
 
+    if(rhs) doc->total_len -= len;
+    else doc->total_len -= (len - overflow);
     return SUCCESS;
 }
 
@@ -2252,47 +2174,32 @@ char *markdown_flatten(const document *doc) {
     size_t length = prev_doc->total_len;
     char *res = malloc(length + 1);
 
-    size_t index = 0;
+    //size_t index = 0;
 
-    for (chunk *c = prev_doc->head; c; c = c->next) {
-        if (c->is_list && c->num > 0) {
-            c->data[c->length - 3] = '0' + c->num;
-        }
-        for(int i = 0; i < c->length; i++){
-            res[index++] = (c->data)[i];
-        }
+    // for (chunk *c = prev_doc->head; c; c = c->next) {
+    //     if (c->is_list && c->num > 0) {
+    //         c->data[c->length - 3] = '0' + c->num;
+    //     }
+    //     for(int i = 0; i < c->length; i++){
+    //         res[index++] = (c->data)[i];
+    //     }
+    // }
+
+    size_t pos = 0;
+    for (chunk *c = doc->head; c; c = c->next) {
+        memcpy(res + pos, c->data, c->length);
+        pos += c->length;
     }
 
-    res[length] = '\0';
+    // 4) Null‐terminate at exactly the right spot
+    res[pos] = '\0';
+
+    // res[length] = '\0';
     return res;
 }
 
 // === Versioning ===
 void markdown_increment_version(document *doc) {
-
-    size_t removed = 0;
-    chunk *cur = doc->head;
-    while (cur) {
-        chunk *next = cur->next;
-        if (cur->to_delete) {
-            // Accumulate length so we can adjust total_len
-            removed += cur->length;
-
-            // Unlink `cur` from the list
-            if (cur->prev)       cur->prev->next = cur->next;
-            else /* head */      doc->head       = cur->next;
-            if (cur->next)       cur->next->prev = cur->prev;
-            else /* tail */      doc->tail       = cur->prev;
-
-            // Free its data and the chunk itself
-            free(cur->data);
-            free(cur);
-        }
-        cur = next;
-    }
-
-    doc->total_len -= removed;
-
     doc->current_version++;
     if(doc->previous_doc){
         markdown_free(doc->previous_doc);
