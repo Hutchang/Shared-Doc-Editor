@@ -914,7 +914,7 @@ int markdown_bold(document *doc, uint64_t version, size_t start, size_t end) {
     size_t new_pos;
     size_t new_end;
     handle_single_cursor(doc, start, &new_pos);
-    if(new_pos != pos){
+    if(new_pos != start){
         handle_single_cursor(doc, end, &new_end);
         end = new_end;
     }
@@ -1063,7 +1063,7 @@ int markdown_italic(document *doc, uint64_t version, size_t start, size_t end) {
     size_t new_pos;
     size_t new_end;
     handle_single_cursor(doc, start, &new_pos);
-    if(new_pos != pos){
+    if(new_pos != start){
         handle_single_cursor(doc, end, &new_end);
         end = new_end;
     }
@@ -1651,7 +1651,7 @@ int markdown_code(document *doc, uint64_t version, size_t start, size_t end) {
     size_t new_pos;
     size_t new_end;
     handle_single_cursor(doc, start, &new_pos);
-    if(new_pos != pos){
+    if(new_pos != start){
         handle_single_cursor(doc, end, &new_end);
         end = new_end;
     }
@@ -2009,7 +2009,7 @@ int markdown_link(document *doc, uint64_t version, size_t start, size_t end, con
     size_t new_pos;
     size_t new_end;
     handle_single_cursor(doc, start, &new_pos);
-    if(new_pos != pos){
+    if(new_pos != start){
         handle_single_cursor(doc, end, &new_end);
         end = new_end;
     }
