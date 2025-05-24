@@ -13,6 +13,7 @@
 
 typedef struct chunk{
     bool            is_list;
+    bool            to_delete;
     int             num;
     char            *data;      // pointer to a NUL-terminated buffer of size ≥ length
     size_t          length;    // number of valid bytes in data
@@ -43,6 +44,13 @@ typedef struct deleted_pos {
 
 } deleted_pos;
 
+// typedef struct inserted_pos {
+//     size_t pos;
+//     size_t len;
+//     struct inserted_pos *next;
+
+// } inserted_pos;
+
 typedef struct document{
     chunk                 *head;          // start of the doubly-linked list of chunks
     chunk                 *tail;          // end of the doubly-linked list
@@ -56,6 +64,7 @@ typedef struct document{
     pthread_mutex_t       log_mutex;     // protect pending + logs list
     struct document       *previous_doc;
     deleted_pos           *head_deleted;
+    // inserted_pos           *head_inserted;
 } document;
 
 // Functions from here onwards.
