@@ -135,10 +135,11 @@ void handle_single_cursor(document *doc, size_t pos, size_t *new_pos){
     while (curr) {
         if(curr->pos <= pos && pos <= (curr->pos + curr->len)){
             *new_pos = curr->pos;
+            break;
         }
-        else if (pos >= curr->pos + curr->len){
-            *new_pos -= curr->len;
-        }
+        // else if (pos >= curr->pos + curr->len){
+        //     *new_pos -= curr->len;
+        // }
         curr = curr->next;
     }
 
