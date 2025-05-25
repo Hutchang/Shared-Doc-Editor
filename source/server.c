@@ -144,6 +144,9 @@ void *client_thread(void *arg) {
             }
 
             cmd[n - 1] = '\0';
+
+            char *log_command = malloc(n);
+            memcpy(log_command, cmd, n);
             // Check for DISCONNECT
             if (strcmp(cmd, "DISCONNECT") == 0) {
                 // clean up this client's FIFOs & state, then break
@@ -178,8 +181,6 @@ void *client_thread(void *arg) {
                 continue;
             }
             else {
-                char *log_command = malloc(n);
-                memcpy(log_command, cmd, n);
                 char *saveptr = NULL;
                 char *command = strtok_r(cmd, " ", &saveptr);
                 char *pos_s;
