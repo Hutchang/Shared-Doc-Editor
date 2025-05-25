@@ -2284,6 +2284,36 @@ void print_log(document *doc, FILE *stream){
     }
 }
 
+void print_client_log(version_log *head, FILE *stream){
+    version_log *curr = head;
+    while (curr) {
+        // Version header
+        fprintf(stream, "VERSION %" PRIu64 "\n", curr->version);
+
+        // All edits in this version
+        edit_log_entry *e = curr->head_entry;
+        while (e) {
+            if (e->success) {
+                fprintf(stream, "EDIT %s %s SUCCESS\n",
+                        e->user,
+                        e->command);
+            } else {
+                fprintf(stream, "EDIT %s %s Reject %s\n",
+                        e->user,
+                        e->command,
+                        e->reason ? e->reason : "(no reason)");
+            }
+            e = e->next;
+        }
+        fprintf(stream, "END\n");
+
+
+        curr = curr->next;
+        fflush(stream);
+    }
+}
+
+
 void print_pending(document *doc, FILE *stream){
     if(!doc->pending) return;
 

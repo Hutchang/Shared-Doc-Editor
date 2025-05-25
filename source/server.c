@@ -432,23 +432,6 @@ void client_connect(pid_t client_pid) {
     pid_t *arg = malloc(sizeof(pid_t)); 
     *arg = client_pid;
 
-    // client *new_client = malloc(sizeof(client));
-    // new_client->pid = client_pid;
-    // new_client->out = NULL;
-
-    // if(head_client == NULL){
-    //     head_client = new_client;
-    // }
-
-    // else{
-    //     client *cur = head_client;
-    //     while(cur->next){
-    //         cur = cur->next;
-    //     }
-    //     cur->next = new_client;
-    //     new_client->prev = cur;
-    // }
-
     if (pthread_create(&ptd, NULL, client_thread, arg) != 0) { 
         perror("pthread_create");
         free(arg); 
@@ -479,7 +462,6 @@ static void *broadcaster(void *arg) {
             markdown_increment_version(doc);
             updated = false;
         }
-        // NEED TO serialize and write EDIT/VERSION/END to all clients
     }
     return NULL;
 }

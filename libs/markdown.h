@@ -74,6 +74,7 @@ bool inside_deleted_pos(document *doc, size_t pos);
 void handle_insert_cursor(document *doc, size_t pos, size_t *new_pos);
 
 void print_log(document *doc, FILE *stream);
+void print_client_log(version_log *head, FILE *stream);
 void print_pending(document *doc, FILE *stream);
 
 void add_log(document *doc, char *user, char* command, bool success, char *reason);
