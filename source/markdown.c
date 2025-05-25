@@ -2255,7 +2255,6 @@ void add_log(document *doc, char *user, char* command, bool success, char *reaso
 
 void print_log(document *doc, FILE *stream){
     version_log *curr = doc->logs_head;
-    fprintf(stream, "got into print log\n");
     while (curr) {
         // Version header
         fprintf(stream, "VERSION %" PRIu64 "\n", curr->version);

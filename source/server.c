@@ -172,7 +172,14 @@ void *client_thread(void *arg) {
                 //free(text);
                 continue;
             }
+            else if(strcmp(found_role, "write") != 0){
+                
+                add_log(doc, username, log_command, false, "UNAUTHORISED");
+                continue;
+            }
             else {
+                char *log_command = malloc(n);
+                memcpy(log_command, cmd, n);
                 char *saveptr = NULL;
                 char *command = strtok_r(cmd, " ", &saveptr);
                 char *pos_s;
@@ -326,7 +333,7 @@ void *client_thread(void *arg) {
                     updated = true;
                 }
 
-                add_log(doc, username, command, suc, reason);
+                add_log(doc, username, log_command, suc, reason);
 
             
             }
