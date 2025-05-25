@@ -48,7 +48,7 @@ chunk *find_chunk(document *doc, size_t pos, size_t *offset);
 typedef enum {
     SUCCESS = 0,
     OUTDATED_VERSION = -3,
-    INVALID_POSITION,
+    INVALID_POSITION = - 1,
     DELETED_POSITION = - 2,
     EMPTY_CONTENT,
     MEMORY_ERROR = 1,

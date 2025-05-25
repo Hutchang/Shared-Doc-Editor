@@ -462,6 +462,7 @@ static void *broadcaster(void *arg) {
             markdown_increment_version(doc);
             updated = false;
         }
+        // NEED TO serialize and write EDIT/VERSION/END to all clients
     }
     return NULL;
 }

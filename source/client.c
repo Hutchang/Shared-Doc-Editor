@@ -13,60 +13,6 @@
 #include <time.h>
 #include <stdint.h>
 #include <stdbool.h>
-#include "../libs/document.h" 
-#include "markdown.h"
-#include <inttypes.h>  // for PRIu64
-
-static version_log *head = NULL, *tail = NULL;
-
-static version_log *new_version_bucket(uint64_t version) {
-    version_log *v = calloc(1, sizeof *v);
-    if (!v) return NULL;
-    v->version     = version;
-    v->head_entry  = NULL;
-    v->next        = NULL;
-    if (!head) head = v;
-    else         tail->next = v;
-    tail = v;
-    return v;
-}
-
-static void append_edit(version_log *v,
-                        const char *user,
-                        const char *cmd,
-                        bool success,
-                        const char *reason) {
-    edit_log_entry *e = malloc(sizeof *e);
-    e->user    = strdup(user);
-    e->command = strdup(cmd);
-    e->success = success;
-    e->reason  = success ? NULL : strdup(reason);
-    e->next    = NULL;
-
-    if (!v->head_entry) v->head_entry = e;
-    else {
-        edit_log_entry *cur = v->head_entry;
-        while (cur->next) cur = cur->next;
-        cur->next = e;
-    }
-}
-
-static void free_logs(void) {
-    for (version_log *v = head; v; ) {
-        version_log *next_v = v->next;
-        for (edit_log_entry *e = v->head_entry; e; ) {
-            edit_log_entry *next_e = e->next;
-            free(e->user);
-            free(e->command);
-            free(e->reason);
-            free(e);
-            e = next_e;
-        }
-        free(v);
-        v = next_v;
-    }
-    head = tail = NULL;
-}
 
 void *input_thread_fn(void *arg);
 void *listener_thread_fn(void *arg);
@@ -76,8 +22,6 @@ int main(int argc, char **argv) {
         fprintf(stderr, "Usage: %s <server_pid> <username>\n", argv[0]);
         return EXIT_FAILURE;
     }
-
-    // head = malloc(sizeof(version_log));
 
     // 1) Parse arguments
     pid_t server_pid = (pid_t)strtol(argv[1], NULL, 10);
@@ -231,97 +175,26 @@ void *input_thread_fn(void *arg) {
         // send to server
         if(len > 1){
            fputs(buf, WR);
-            fflush(WR); 
+        fflush(WR); 
         }
 
         if (strncmp(buf, "DISCONNECT", 10) == 0) {
             fclose(WR);
             break;
         }
-        else if(strncmp(buf, "LOG?", 4) == 0){
-            print_client_log(head, stdout);
-            fflush(stdout);
-            free_logs();
-        }
     }
     return NULL;
 }
 
 // Thread that listens for broadcast blocks from the server
-// void *listener_thread_fn(void *arg) {
-//     FILE *RD = arg;
-//     char line[512];
-//     // Naïve state machine: read until “END\n” then apply block
-//     while (fgets(line, sizeof line, RD)) {
-//         fputs(line, stdout);
-//         fflush(stdout);
-//     }
-//     fclose(RD);
-//     return NULL;
-// }
-
 void *listener_thread_fn(void *arg) {
     FILE *RD = arg;
     char line[512];
-
-    version_log *cur_bucket = NULL;
-    char *saveptr;
-
+    // Naïve state machine: read until “END\n” then apply block
     while (fgets(line, sizeof line, RD)) {
-        // strip newline
-        line[strcspn(line, "\n")] = '\0';
-
-        if (strncmp(line, "VERSION ", 8) == 0) {
-            uint64_t ver = strtoull(line + 8, NULL, 10);
-            cur_bucket = new_version_bucket(ver);
-        }
-        else if (strncmp(line, "EDIT ", 5) == 0) {
-        // line == "EDIT <user> <command…> SUCCESS\n"  or
-        // line == "EDIT <user> <command…> REJECT <reason>\n"
-        char *p = line + 5;           // skip over "EDIT "
-        char *saveptr = NULL;
-
-        // 1) pull off the username
-        char *user = strtok_r(p, " ", &saveptr);
-        if (!user) continue;
-
-        // 2) `saveptr` now points at "<command…> SUCCESS" or "<command…> REJECT <reason>"
-        char *rest = saveptr;
-
-        // 3) detect SUCCESS vs REJECT, and split out the trailing status
-        bool success = false;
-        char *cmd_str = NULL;
-        char *reason  = NULL;
-
-        char *succ_pos = strstr(rest, " SUCCESS");
-        if (succ_pos) {
-            success = true;
-            *succ_pos = '\0';        // terminate the command
-            cmd_str   = rest;        // the full command
-        } else {
-            // must be a REJECT case
-            char *rej_pos = strstr(rest, " REJECT ");
-            if (!rej_pos) continue;  // malformed
-            success = false;
-            *rej_pos = '\0';               // terminate the command
-            cmd_str  = rest;
-            reason   = rej_pos + strlen(" REJECT ");
-        }
-
-        // 4) now `cmd_str` holds e.g. "INSERT 0 hello world"
-        //    and `reason` (if non-NULL) holds e.g. "UNAUTHORISED"
-        append_edit(cur_bucket, user, cmd_str, success, reason);
-        }
-        else if (strcmp(line, "END") == 0) {
-            // bucket complete
-            printf("reaached end\n");
-            print_client_log(head, stdout);
-        }
-        
-        // print_client_log(head, stdout);
+        fputs(line, stdout);
+        fflush(stdout);
     }
-
     fclose(RD);
     return NULL;
 }
-
