@@ -19,12 +19,22 @@
 void *client_thread(void *arg);
 void *server_debug_loop(void *arg);
 
+typedef struct client {
+    pid_t                pid;
+    FILE                *out;       // fdopen(fd_s2c, "w")
+    struct client       *next;
+    struct client       *prev;
+} client;
+
+static client *head_client; 
+
 static document *doc;
 static long interval;
 static int clients;
 static bool updated;
 
 void *client_thread(void *arg) {
+    client *cur;
     pid_t client_pid = *((pid_t *)arg);
     free(arg);
     fflush(stdout);
@@ -115,15 +125,22 @@ void *client_thread(void *arg) {
     if (found_role) {
 
         FILE *out = fdopen(fd_s2c, "w");
+
+        cur = head_client;
+        while(cur){
+            if(cur->pid == client_pid){
+                cur->out = out;
+                break;
+            }
+        }
+
         fprintf(out, "%s\n", found_role); //send role
         // Send document version and contents
-        // pthread_mutex_lock(&doc->lock);
         fprintf(out, "%" PRIu64 "\n", doc->current_version);
         fprintf(out, "%" PRIu64 "\n", (uint64_t)doc->total_len);
         markdown_print(doc, out);
         fflush(out);
         // fclose(out);
-        // pthread_mutex_unlock(&doc->lock);
          
 
         // 3) Loop reading commands from fd_c2s,
@@ -151,6 +168,7 @@ void *client_thread(void *arg) {
             if (strcmp(cmd, "DISCONNECT") == 0) {
                 // clean up this client's FIFOs & state, then break
                 fprintf(stderr, "Client %s requested disconnect\n", username);
+                cur->out = NULL;
                 clients--;
                 free(log_command);
                 break;
@@ -383,6 +401,24 @@ void client_connect(pid_t client_pid) {
     pthread_t ptd;
     pid_t *arg = malloc(sizeof(pid_t)); 
     *arg = client_pid;
+
+    client *new_client = malloc(sizeof(client));
+    new_client->pid = client_pid;
+    new_client->out = NULL;
+
+    if(head_client == NULL){
+        head_client = new_client;
+    }
+
+    else{
+        client *cur = head_client;
+        while(cur->next){
+            cur = cur->next;
+        }
+        cur->next = new_client;
+        new_client->prev = cur;
+    }
+
     if (pthread_create(&ptd, NULL, client_thread, arg) != 0) { 
         perror("pthread_create");
         free(arg); 
@@ -405,6 +441,11 @@ static void *broadcaster(void *arg) {
         nanosleep(&ts, NULL);
         // printf("version incremented\n");
         if(updated){
+            for (client *c = head_client; c; c = c->next) {
+                FILE *out = c->out;
+                print_pending(doc, out);
+                fflush(out);
+            }
             markdown_increment_version(doc);
             updated = false;
         }
@@ -415,6 +456,7 @@ static void *broadcaster(void *arg) {
 
 
 int main(int argc, char **argv) {
+    head_client = NULL;
     clients = 0;
     updated = false;
     if (argc != 2) {

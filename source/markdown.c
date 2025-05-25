@@ -5,6 +5,8 @@
 #define SUCCESS 0
 
 
+
+
 chunk *chunk_init(void){
     chunk *c = malloc(sizeof(chunk));
     c->is_list = false;
