@@ -47,11 +47,11 @@ chunk *find_chunk(document *doc, size_t pos, size_t *offset);
 
 typedef enum {
     SUCCESS = 0,
-    OUTDATED_VERSION,
+    OUTDATED_VERSION = -3,
     INVALID_POSITION,
-    DELETED_POSITION,
+    DELETED_POSITION = - 2,
     EMPTY_CONTENT,
-    MEMORY_ERROR,
+    MEMORY_ERROR = 1,
     UNKNOWN_ERROR
 } markdown_status;
 
@@ -70,5 +70,11 @@ document *document_clone(document *src);
 void handle_single_cursor(document *doc, size_t pos, size_t *new_pos);
 
 bool inside_deleted_pos(document *doc, size_t pos);
+
+void handle_insert_cursor(document *doc, size_t pos, size_t *new_pos);
+
+void print_log(document *doc, FILE *stream);
+
+void add_log(document *doc, char *user, char* command, bool success, char *reason);
 
 #endif // MARKDOWN_H

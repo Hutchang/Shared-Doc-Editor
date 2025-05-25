@@ -12,6 +12,10 @@
 #include <sys/types.h>
 #include <time.h>
 #include <stdint.h>
+#include <stdbool.h>
+
+void *input_thread_fn(void *arg);
+void *listener_thread_fn(void *arg);
 
 int main(int argc, char **argv) {
     if (argc != 3) {
@@ -138,9 +142,59 @@ int main(int argc, char **argv) {
     //      broadcasted VERSION…EDIT…END block and apply to your local doc,
     //      then maybe print updated lines or refresh the UI.
 
-    // (Implementation of steps 6 & 7 goes here…)
+    pthread_t inp_th;
+    if (pthread_create(&inp_th, NULL, input_thread_fn, WR) != 0) {
+        perror("pthread_create input_thread");
+        return EXIT_FAILURE;
+    }
+    // Spawn the “listener” thread
+    pthread_t lst_th;
+    if (pthread_create(&lst_th, NULL, listener_thread_fn, RD) != 0) {
+        perror("pthread_create listener_thread");
+        return EXIT_FAILURE;
+    }
 
-    // never reache this 
+    // Wait for them to finish (they won’t, unless you exit on errors/disconnect)
+    pthread_join(inp_th, NULL);
+    pthread_join(lst_th, NULL);
+
     return EXIT_SUCCESS;
+}
+
+// Thread that reads from stdin and writes to the server FIFO
+void *input_thread_fn(void *arg) {
+    FILE *WR = arg;
+    char buf[256]; // 256 + newline + '\0'
+    while (fgets(buf, sizeof buf, stdin)) {
+        size_t len = strlen(buf);
+        if (len == 0 || buf[len-1] != '\n') {
+            fprintf(stderr, "Commands must end with a newline and be ≤256 chars\n");
+            // drain rest of line if too long...
+            int c; while ((c = getchar()) != '\n' && c != EOF) ;
+            continue;
+        }
+        // send to server
+        fputs(buf, WR);
+        fflush(WR);
+
+        if (strncmp(buf, "DISCONNECT", 10) == 0) {
+            fclose(WR);
+            break;
+        }
+    }
+    return NULL;
+}
+
+// Thread that listens for broadcast blocks from the server
+void *listener_thread_fn(void *arg) {
+    FILE *RD = arg;
+    char line[512];
+    // Naïve state machine: read until “END\n” then apply block
+    while (fgets(line, sizeof line, RD)) {
+        fputs(line, stdout);
+        fflush(stdout);
+    }
+    fclose(RD);
+    return NULL;
 }
 

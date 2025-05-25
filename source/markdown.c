@@ -1,7 +1,8 @@
 #include "../libs/markdown.h"
 #include <assert.h>
+#include <inttypes.h>
 
-// #define SUCCESS 0
+#define SUCCESS 0
 
 
 chunk *chunk_init(void){
@@ -155,7 +156,6 @@ bool inside_deleted_pos(document *doc, size_t pos){
     return false;
 }
 
-//this is for new line added/new ordered_list added
 void reorder_following(chunk *c, size_t count_start){
     bool newline;
     bool ordered;
@@ -195,11 +195,8 @@ document *markdown_init(void) {
     doc->current_version = 0;
 
     doc->pending = NULL;
-    doc->pending_count = 0;
-    doc->pending_cap = 0;
 
     doc->logs_head = NULL;
-    doc->logs_tail = NULL;
 
     if (pthread_mutex_init(&doc->log_mutex, NULL) != 0) {
         free(doc);
@@ -224,28 +221,34 @@ void markdown_free(document *doc) {
     }
 
     // 2) Free any pending log entries
-    pthread_mutex_lock(&doc->log_mutex);
-    for (size_t i = 0; i < doc->pending_count; i++) {
-        edit_log_entry *e = &doc->pending[i];
-        free(e->user);
-        free(e->command);
-        if (e->reason) free(e->reason);
+    if (doc->pending) {
+        edit_log_entry *curr = doc->pending->head_entry;
+        while (curr) {
+            edit_log_entry *next = curr->next;
+            free(curr->user);
+            free(curr->command);
+            if (curr->reason) free(curr->reason);
+            free(curr);
+            curr = next;
+        }
+        free(doc->pending);
     }
-    free(doc->pending);
 
     // 3) Free the versioned logs
-    version_log *vl = doc->logs_head;
-    while (vl) {
-        version_log *next_vl = vl->next;
-        for (size_t i = 0; i < vl->count; i++) {
-            edit_log_entry *e = &vl->entries[i];
-            free(e->user);
-            free(e->command);
-            if (e->reason) free(e->reason);
+    version_log *curr_log = doc->logs_head;
+    while (curr_log) {
+        version_log *next_log = curr_log->next;
+        edit_log_entry *curr_edit = curr_log->head_entry;
+        while (curr_edit) {
+            edit_log_entry *next_edit = curr_edit->next;
+            free(curr_edit->user);
+            free(curr_edit->command);
+            if (curr_edit->reason) free(curr_edit->reason);
+            free(curr_edit);
+            curr_edit = next_edit;
         }
-        free(vl->entries);
-        free(vl);
-        vl = next_vl;
+        free(curr_log);
+        curr_log = next_log;
     }
 
     deleted_pos *deleted = doc->head_deleted;
@@ -255,11 +258,15 @@ void markdown_free(document *doc) {
         deleted = deleted_next;
     }
     
-    pthread_mutex_unlock(&doc->log_mutex);
 
     // 4) Destroy the mutex and free the document struct
     pthread_mutex_destroy(&doc->log_mutex);
+
+    if(doc->previous_doc){
+        free(doc->previous_doc);
+    }
     free(doc);
+
 }
 
 document *document_clone(document *src) {
@@ -272,10 +279,7 @@ document *document_clone(document *src) {
     // 2) Copy scalar fields
     dst->total_len      = src->total_len;
     dst->current_version= src->current_version;
-    dst->pending_count  = src->pending_count;
-    dst->pending_cap    = src->pending_cap;
     dst->logs_head      = NULL;
-    dst->logs_tail      = NULL;
     dst->previous_doc   = NULL;
     dst->head_deleted   = NULL;
     dst->pending        = NULL;
@@ -286,11 +290,12 @@ document *document_clone(document *src) {
         chunk *n = chunk_init();
         if (!n) goto fail;
         n->length  = c->length;
+        n->is_list = c->is_list;
+        n->num     = c->num;
+
         n->data    = malloc(n->length + 1);
         if (!n->data) { free(n); goto fail; }
         memcpy(n->data, c->data, n->length+1);
-        n->is_list = c->is_list;
-        n->num     = c->num;
         n->prev = dst->tail;
         n->next = NULL;
         if (dst->tail) dst->tail->next = n;
@@ -298,45 +303,57 @@ document *document_clone(document *src) {
         dst->tail = n;
     }
 
-    // 4) Deep‐copy the pending‐edits array
-    // if (src->pending_cap > 0) {
-    //     dst->pending = malloc(src->pending_cap * sizeof *dst->pending);
-    //     if (!dst->pending) goto fail;
-    //     dst->pending_cap = src->pending_cap;
-    //     dst->pending_count = src->pending_count;
-    //     for (size_t i = 0; i < src->pending_count; i++) {
-    //         edit_log_entry *s = &src->pending[i];
-    //         edit_log_entry *d = &dst->pending[i];
-    //         d->user    = dup_or_null(s->user);
-    //         d->command = dup_or_null(s->command);
-    //         d->reason  = dup_or_null(s->reason);
-    //         d->success = s->success;
-    //     }
-    // } else {
-    //     dst->pending = NULL;
-    // }
+    version_log **vptr = &dst->logs_head;
+    for (version_log *v = src->logs_head; v; v = v->next) {
+        version_log *nv = malloc(sizeof *nv);
+        if (!nv) goto fail;
+        nv->version    = v->version;
+        nv->head_entry = NULL;
+        nv->next       = NULL;
 
-    // 5) Deep‐copy the version_logs list
-    // for (version_log *v = src->logs_head; v; v = v->next) {
-    //     version_log *nv = malloc(sizeof *nv);
-    //     if (!nv) goto fail;
-    //     nv->version = v->version;
-    //     nv->count   = v->count;
-    //     nv->entries = malloc(v->count * sizeof *nv->entries);
-    //     if (v->count && !nv->entries) { free(nv); goto fail; }
-    //     for (size_t i = 0; i < v->count; i++) {
-    //         edit_log_entry *se = &v->entries[i];
-    //         edit_log_entry *de = &nv->entries[i];
-    //         de->user    = dup_or_null(se->user);
-    //         de->command = dup_or_null(se->command);
-    //         de->reason  = dup_or_null(se->reason);
-    //         de->success = se->success;
-    //     }
-    //     nv->next = NULL;
-    //     if (dst->logs_tail) dst->logs_tail->next = nv;
-    //     else                dst->logs_head = nv;
-    //     dst->logs_tail = nv;
-    // }
+        // clone its edit entries
+        edit_log_entry **eptr = &nv->head_entry;
+        for (edit_log_entry *e = v->head_entry; e; e = e->next) {
+            edit_log_entry *ne = malloc(sizeof *ne);
+            if (!ne) goto fail;
+
+            // user
+            if (e->user) {
+                size_t ulen = strlen(e->user);
+                ne->user = malloc(ulen + 1);
+                memcpy(ne->user, e->user, ulen + 1);
+            } else {
+                ne->user = NULL;
+            }
+
+            // command
+            if (e->command) {
+                size_t clen = strlen(e->command);
+                ne->command = malloc(clen + 1);
+                memcpy(ne->command, e->command, clen + 1);
+            } else {
+                ne->command = NULL;
+            }
+
+            ne->success = e->success;
+
+            // reason (only if a rejection)
+            if (e->reason) {
+                size_t rlen = strlen(e->reason);
+                ne->reason = malloc(rlen + 1);
+                memcpy(ne->reason, e->reason, rlen + 1);
+            } else {
+                ne->reason = NULL;
+            }
+
+            ne->next   = NULL;
+            *eptr      = ne;
+            eptr       = &ne->next;
+        }
+
+        *vptr = nv;
+        vptr  = &nv->next;
+    }
 
     // 6) Initialize the new mutex
     if (pthread_mutex_init(&dst->log_mutex, NULL) != 0) {
@@ -2167,12 +2184,11 @@ void markdown_print(const document *doc, FILE *stream) {
     for (chunk *c = doc->head; c; c = c->next) {
         if (c->is_list && c->num > 0) {
             c->data[c->length - 3] = '0' + c->num;
-            fputs(c->data, stream);
+            
         }
-        else{
-            fputs(c->data, stream);
-        }
+        fprintf(stream, "%s", c->data);
     }
+    fflush(stream);
 }
 
 char *markdown_flatten(const document *doc) {
@@ -2197,11 +2213,91 @@ char *markdown_flatten(const document *doc) {
     return res;
 }
 
+void add_log(document *doc, char *user, char* command, bool success, char *reason){
+    edit_log_entry *edit = malloc(sizeof(edit_log_entry));
+    edit->reason = NULL;
+    edit->user = malloc(strlen(user) + 1);
+    memcpy(edit->user, user, strlen(user) + 1);
+
+    edit->command = malloc(strlen(command) + 1);
+    memcpy(edit->command, command, strlen(command) + 1);
+
+    edit->success = success;
+
+    if(edit->success){
+        edit->reason = malloc(strlen(reason) + 1);
+        memcpy(edit->reason, reason, strlen(reason) + 1);
+    }
+
+    edit->next = NULL;
+
+    if (!doc->pending) {
+        doc->pending = malloc(sizeof *doc->pending);
+        doc->pending->version    = doc->current_version;
+        doc->pending->head_entry = NULL;
+        doc->pending->next       = NULL;
+    }
+
+
+
+    if(doc->pending->head_entry == NULL){
+        doc->pending->head_entry = edit;
+    }
+    else{
+        edit_log_entry *curr = doc->pending->head_entry;
+        while(curr->next){
+            curr = curr->next;
+        }
+        curr->next = edit;
+    }
+    
+}
+
+void print_log(document *doc, FILE *stream){
+    version_log *curr = doc->logs_head;
+    fprintf(stream, "got into print log\n");
+    while (curr) {
+        // Version header
+        fprintf(stream, "VERSION %" PRIu64 "\n", curr->version);
+
+        // All edits in this version
+        edit_log_entry *e = curr->head_entry;
+        while (e) {
+            if (e->success) {
+                fprintf(stream, "EDIT %s %s SUCCESS\n",
+                        e->user,
+                        e->command);
+            } else {
+                fprintf(stream, "EDIT %s %s REJECT %s\n",
+                        e->user,
+                        e->command,
+                        e->reason ? e->reason : "(no reason)");
+            }
+            e = e->next;
+        }
+
+        curr = curr->next;
+    }
+}
+
 // === Versioning ===
 void markdown_increment_version(document *doc) {
     doc->current_version++;
     if(doc->previous_doc){
         markdown_free(doc->previous_doc);
+    }
+
+    if(doc->pending){
+        if (!doc->logs_head) {
+            doc->logs_head = doc->pending;
+        } else {
+            version_log *tail = doc->logs_head;
+            while (tail->next) {
+                tail = tail->next;
+            }
+            tail->next = doc->pending;
+        }
+        doc->pending = NULL;
     }
     document *new_prev = document_clone(doc);
     doc->previous_doc = new_prev;
@@ -2249,161 +2345,3 @@ void markdown_increment_version(document *doc) {
     // pthread_mutex_unlock(&doc->log_mutex);
 }
 
-
-// void test_foobar_helloworld(void) {
-//     printf("=== FOOBAR AND HELLOWORLD TEST ===\n\n");
-
-//     // Test 1: FooBar scenario - Delete entire string and insert new content
-//     printf("Test 1: Delete content and insert Foo + Bar\n");
-
-//     document *doc = markdown_init();
-//     assert(doc != NULL);
-
-//     // Add initial content
-//     assert(markdown_insert(doc, 0, 0, "Hello, World.") == 0);
-//     printf("Initial content: 'Hello, World.'\n");
-
-//     // Apply changes to solidify initial content
-//     //markdown_increment_version(doc);
-
-//     char *content = markdown_flatten(doc);
-//     printf("After initial insert: '%s'\n", content);
-//     assert(strcmp(content, "Hello, World.") == 0);
-//     free(content);
-
-//     assert(markdown_ordered_list(doc, 0, 2) == 0);
-//     content = markdown_flatten(doc);
-//     printf("%s\n", content);
-//     free(content);
-
-//     printf("\n\nnext update\n\n");
-
-//     assert(markdown_ordered_list(doc, 0, 0) == 0);
-//     content = markdown_flatten(doc);
-//     printf("%s\n", content);
-//     free(content);
-
-//     printf("\n\nnext update\n\n");
-
-//     assert(markdown_ordered_list(doc, 0, 5) == 0);
-//     content = markdown_flatten(doc);
-//     printf("%s\n", content);
-//     free(content);
-
-//     printf("\n\nnext update\n\n");
-
-//     assert(markdown_newline(doc, 0, 17) == 0);
-//     content = markdown_flatten(doc);
-//     printf("%s\n", content);
-//     free(content);
-
-//     printf("\n\nnext update\n\n");
-
-//     assert(markdown_ordered_list(doc, 0, 18) == 0);
-//     content = markdown_flatten(doc);
-//     printf("%s\n", content);
-//     free(content);
-
-//     printf("\n\nnext update\n\n");
-
-//     assert(markdown_newline(doc, 0, 15) == 0);
-//     content = markdown_flatten(doc);
-//     printf("%s\n", content);
-//     free(content);
-
-//     printf("\n\nnext update\n\n");
-
-//     assert(markdown_ordered_list(doc, 0, 16) == 0);
-//     content = markdown_flatten(doc);
-//     printf("%s\n", content);
-//     free(content);
-
-//     // Delete the entire content
-//     // assert(markdown_delete(doc, 0, 0, 13) == 0);
-//     // assert(doc->total_len == 0);
-//     // printf("Deleted 'Hello, World.' (13 chars)\n");
-//     // Insert Bar at position 0 (beginning of document)
-//     // assert(markdown_insert(doc, 0, 0, "Bar") == 0);
-//     // printf("Inserted 'Bar' at position 0\n");
-
-//     // // Insert Foo at position 0 (before Bar)
-//     // assert(markdown_insert(doc, 0, 0, "Foo") == 0);
-//     // printf("Inserted 'Foo' at position 0\n");
-
-//     // // Verify changes aren't applied yet
-//     // content = markdown_flatten(doc);
-//     // printf("Before version increment: '%s'\n", content);
-//     // assert(strcmp(content, "Hello, World.") != 0);
-//     // free(content);
-
-//     // printf("Incrementing version to apply changes...\n");
-//     // //markdown_increment_version(doc);
-
-//     // // Verify changes were applied correctly
-//     // content = markdown_flatten(doc);
-//     // printf("After version increment: '%s'\n", content);
-//     // assert(strcmp(content, "FooBar") == 0);
-//     // free(content);
-
-//     markdown_free(doc);
-// }
-
-// void test_foobar_helloworld(void)
-// {
-//     printf("=== FOOBAR AND HELLOWORLD TEST ===\n\n");
-
-//     // Test 1: FooBar scenario - Delete entire string and insert new content
-//     printf("Test 1: Delete content and insert Foo + Bar\n");
-
-//     document *doc = markdown_init();
-//     assert(doc != NULL);
-
-//     // Add initial content
-//     assert(markdown_insert(doc, 0, 0, "Hello, World.") == 0);
-//     printf("Initial content: 'Hello, World.'\n");
-
-//     assert(markdown_heading(doc, 0, 2, 0) == 0);
-//     printf("heading input\n");
-
-
-//     // Apply changes to solidify initial content
-//     markdown_increment_version(doc);
-
-//     char *content = markdown_flatten(doc);
-//     printf("After initial insert: '%s'\n", content);
-//     //assert(strcmp(content, "Hello, World.") == 0);
-//     free(content);
-
-//     // Delete the entire content
-//     // assert(markdown_delete(doc, 1, 0, 13) == 0);
-//     // printf("Deleted 'Hello, World.' (13 chars)\n");
-//     // // Insert Bar at position 0 (beginning of document)
-//     // assert(markdown_insert(doc, 1, 2, "Bar") == 0);
-//     // printf("Inserted 'Bar' at position 0\n");
-
-//     // // Insert Foo at position 0 (before Bar)
-//     // assert(markdown_insert(doc, 1, 1, "Foo") == 0);
-//     // printf("Inserted 'Foo' at position 0\n");
-
-//     // // Verify changes aren't applied yet
-//     // content = markdown_flatten(doc);
-//     // printf("Before version increment: '%s'\n", content);
-//     // assert(strcmp(content, "Hello, World.") == 0);
-//     // free(content);
-
-//     // printf("Incrementing version to apply changes...\n");
-//     // markdown_increment_version(doc);
-
-//     // // Verify changes were applied correctly
-//     // content = markdown_flatten(doc);
-//     // printf("After version increment: '%s'\n", content);
-//     // assert(strcmp(content, "FooBar") == 0);
-//     // free(content);
-
-//     markdown_free(doc);
-// }
-
-
-// int main (void){
-//     test_foobar_helloworld();
-// }

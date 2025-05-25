@@ -17,9 +17,12 @@
 #include <inttypes.h> 
 
 void *client_thread(void *arg);
+void *server_debug_loop(void *arg);
 
 static document *doc;
 static long interval;
+static int clients;
+static bool updated;
 
 void *client_thread(void *arg) {
     pid_t client_pid = *((pid_t *)arg);
@@ -108,29 +111,229 @@ void *client_thread(void *arg) {
     }
 
     if (found_role) {
-        dprintf(fd_s2c, "%s\n", found_role); //send role
-        // Send document version and contents
-        //pthread_mutex_lock(&doc->lock);
-        dprintf(fd_s2c, "%" PRIu64 "\n", doc->current_version);
-        dprintf(fd_s2c, "%" PRIu64 "\n", (uint64_t)doc->total_len);
+
         FILE *out = fdopen(fd_s2c, "w");
+        fprintf(out, "%s\n", found_role); //send role
+        // Send document version and contents
+        // pthread_mutex_lock(&doc->lock);
+        fprintf(out, "%" PRIu64 "\n", doc->current_version);
+        fprintf(out, "%" PRIu64 "\n", (uint64_t)doc->total_len);
         markdown_print(doc, out);
         fflush(out);
-        fclose(out);
-        //pthread_mutex_unlock(&doc->lock);
-        
-        free(found_role); 
+        // fclose(out);
+        // pthread_mutex_unlock(&doc->lock);
+         
 
         // 3) Loop reading commands from fd_c2s,
         // applying them to the document,
         // then return to waiting for more.
+        char cmd[512];
         while (true) {
-            break;
+            ssize_t n = read(fd_c2s, cmd, sizeof cmd - 1);
+            if (n <= 0) {
+                // client closed their writer end (maybe crashed) → clean up
+                break;
+            }
+
+            // ensure newline-terminated
+            if (cmd[n-1] != '\n' || n > 256) {
+                // Optionally queue a Reject here
+                continue;
+            }
+
+            cmd[n - 1] = '\0';
+            // Check for DISCONNECT
+            if (strcmp(cmd, "DISCONNECT") == 0) {
+                // clean up this client's FIFOs & state, then break
+                fprintf(stderr, "Client %s requested disconnect\n", username);
+                clients--;
+                break;
+            }
+
+            else if (strcmp(cmd, "LOG?") == 0){
+                print_log(doc, out);
+                fflush(out);
+                continue;
+            }
+            else if(strcmp(cmd, "PERM?") == 0){
+                fprintf(out, "%s\n", found_role);
+                fflush(out);
+                continue;
+            }
+
+            else if(strcmp(cmd, "DOC?") == 0){
+                //char *text = markdown_flatten(doc);
+                //fprintf(out, "%s\n", text);
+                markdown_print(doc, out);
+                fprintf(out, "\n");
+                fflush(out);
+                //free(text);
+                continue;
+            }
+            else {
+                char *saveptr = NULL;
+                char *command = strtok_r(cmd, " ", &saveptr);
+                char *pos_s;
+                size_t pos;
+
+                char *end_s; 
+                size_t end;
+
+                char *len_s;
+                size_t len;
+
+                char *level_s;
+                size_t level;
+
+                int success = 0;
+                
+                if (strcmp(command , "INSERT") == 0){
+                    pos_s = strtok_r(NULL, " ", &saveptr);
+                    pos = strtoull(pos_s, NULL, 10);
+
+                    char *content = saveptr;
+
+                    // pthread_mutex_lock(&doc->lock);
+                    success = markdown_insert(doc, doc->current_version, pos, content);
+                    // pthread_mutex_unlock(&doc->lock);
+
+                }
+                else if (strcmp(command , "DEL") == 0){
+                    pos_s = strtok_r(NULL, " ", &saveptr);
+                    pos = strtoull(pos_s, NULL, 10);
+
+                    len_s = strtok_r(NULL, " ", &saveptr);
+                    len = strtoull(len_s, NULL, 10);
+
+                    // pthread_mutex_lock(&doc->lock);
+                    success = markdown_delete(doc, doc->current_version, pos, len);
+                    // pthread_mutex_unlock(&doc->lock);
+                }
+                else if (strcmp(command , "NEWLINE") == 0){
+                    pos_s = strtok_r(NULL, " ", &saveptr);
+                    pos = strtoull(pos_s, NULL, 10);
+
+                    // pthread_mutex_lock(&doc->lock);
+                    success = markdown_newline(doc, doc->current_version, pos);
+                    // pthread_mutex_unlock(&doc->lock);
+                }
+                else if (strcmp(command , "HEADING") == 0){
+                    level_s = strtok_r(NULL, " ", &saveptr);
+                    level = strtoull(level_s, NULL, 10);
+
+                    pos_s = strtok_r(NULL, " ", &saveptr);
+                    pos = strtoull(pos_s, NULL, 10);
+
+                    // pthread_mutex_lock(&doc->lock);
+                    success = markdown_heading(doc, doc->current_version, level, pos);
+                    // pthread_mutex_unlock(&doc->lock);
+                }
+                else if (strcmp(command , "BOLD") == 0){
+                    pos_s = strtok_r(NULL, " ", &saveptr);
+                    pos = strtoull(pos_s, NULL, 10);
+
+                    end_s = strtok_r(NULL, " ", &saveptr);
+                    end = strtoull(end_s, NULL, 10);
+
+                    // pthread_mutex_lock(&doc->lock);
+                    success = markdown_bold(doc, doc->current_version, pos, end);
+                    // pthread_mutex_unlock(&doc->lock);
+                }
+                else if (strcmp(command , "ITALIC") == 0){
+                    pos_s = strtok_r(NULL, " ", &saveptr);
+                    pos = strtoull(pos_s, NULL, 10);
+
+                    end_s = strtok_r(NULL, " ", &saveptr);
+                    end = strtoull(end_s, NULL, 10);
+
+                    // pthread_mutex_lock(&doc->lock);
+                    success = markdown_italic(doc, doc->current_version, pos, end);
+                    // pthread_mutex_unlock(&doc->lock);
+                }
+                else if (strcmp(command , "BLOCKQUOTE") == 0){
+                    pos_s = strtok_r(NULL, " ", &saveptr);
+                    pos = strtoull(pos_s, NULL, 10);
+
+                    // pthread_mutex_lock(&doc->lock);
+                    success = markdown_blockquote(doc, doc->current_version, pos);
+                    // pthread_mutex_unlock(&doc->lock);
+                }
+                else if (strcmp(command , "ORDERED_LIST") == 0){
+                    pos_s = strtok_r(NULL, " ", &saveptr);
+                    pos = strtoull(pos_s, NULL, 10);
+
+                    // pthread_mutex_lock(&doc->lock);
+                    success = markdown_ordered_list(doc, doc->current_version, pos);
+                    // pthread_mutex_unlock(&doc->lock);
+                }
+                else if (strcmp(command , "UNORDERED_LIST") == 0){
+                    pos_s = strtok_r(NULL, " ", &saveptr);
+                    pos = strtoull(pos_s, NULL, 10);
+
+                    // pthread_mutex_lock(&doc->lock);
+                    success = markdown_unordered_list(doc, doc->current_version, pos);
+                    // pthread_mutex_unlock(&doc->lock);
+                }
+                else if (strcmp(command , "CODE") == 0){
+                    pos_s = strtok_r(NULL, " ", &saveptr);
+                    pos = strtoull(pos_s, NULL, 10);
+
+                    end_s = strtok_r(NULL, " ", &saveptr);
+                    end = strtoull(end_s, NULL, 10);
+
+                    // pthread_mutex_lock(&doc->lock);
+                    success = markdown_code(doc, doc->current_version, pos, end);
+                    // pthread_mutex_unlock(&doc->lock);
+                }
+                else if (strcmp(command , "HORIZONTAL_RULE") == 0){
+                    pos_s = strtok_r(NULL, " ", &saveptr);
+                    pos = strtoull(pos_s, NULL, 10);
+
+                    // pthread_mutex_lock(&doc->lock);
+                    success = markdown_horizontal_rule(doc, doc->current_version, pos);
+                    // pthread_mutex_unlock(&doc->lock);
+                }
+                else if (strcmp(command , "LINK") == 0){
+                    pos_s = strtok_r(NULL, " ", &saveptr);
+                    pos = strtoull(pos_s, NULL, 10);
+
+                    end_s = strtok_r(NULL, " ", &saveptr);
+                    end = strtoull(end_s, NULL, 10);
+
+                    char *url = saveptr;
+
+                    // pthread_mutex_lock(&doc->lock);
+                    success = markdown_link(doc, doc->current_version, pos, end, url);
+                    // pthread_mutex_unlock(&doc->lock);
+                }
+
+                bool suc = true;
+                char *reason = " ";
+
+                if(success != 0){
+                    suc = false;
+                    if(success == -1){
+                        reason = "INVALID_CURSOR_POS";
+                    }
+                    if(success == -2){
+                        reason = "DELETED_POS";
+                    }
+                }
+
+                add_log(doc, username, command, suc, reason);
+
+            
+            }
+
+
         }
+
+        fclose(out);
 
     }
     //handle rejecting 
     else {
+        clients--;
         dprintf(fd_s2c, "Reject UNAUTHORISED\n");
         fflush(stdout);
         sleep(1);
@@ -152,10 +355,12 @@ void *client_thread(void *arg) {
     close(fd_s2c);
     unlink(fifo_c2s);
     unlink(fifo_s2c);
+    free(found_role);
     return NULL;
 }
 
 void client_connect(pid_t client_pid) {
+    clients++;
     pthread_t ptd;
     pid_t *arg = malloc(sizeof(pid_t)); 
     *arg = client_pid;
@@ -180,7 +385,9 @@ static void *broadcaster(void *arg) {
         };
         nanosleep(&ts, NULL);
         // printf("version incremented\n");
-        markdown_increment_version(doc);
+        if(updated){
+            markdown_increment_version(doc);
+        }
         // NEED TO serialize and write EDIT/VERSION/END to all clients
     }
     return NULL;
@@ -188,6 +395,8 @@ static void *broadcaster(void *arg) {
 
 
 int main(int argc, char **argv) {
+    clients = 0;
+    updated = false;
     if (argc != 2) {
         fprintf(stderr, "Usage: %s <time-interval>\n", argv[0]);
         return EXIT_FAILURE;
@@ -218,13 +427,13 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    // // 4) install a handler for SIGRTMIN to catch new-client requests
-    // struct sigaction sa = {
-    //     .sa_flags   = SA_SIGINFO,
-    //     .sa_sigaction = client_connect
-    // };
-    // sigemptyset(&sa.sa_mask);
-    // sigaction(SIGRTMIN, &sa, NULL);
+    pthread_t dbg_th;
+    if (pthread_create(&dbg_th, NULL, server_debug_loop, NULL) != 0) {
+        perror("pthread_create debug loop");
+        exit(EXIT_FAILURE);
+    }
+    // Detach it—no need to join
+    pthread_detach(dbg_th);
 
     // 4) spawn the periodic broadcaster thread
     pthread_t bth;
@@ -241,9 +450,51 @@ int main(int argc, char **argv) {
             continue;
         }
         client_connect(si.si_pid); 
-        break;
     }
 
     // shouldn't be reachable
     return EXIT_SUCCESS;
+}
+
+
+void *server_debug_loop(void *arg) {
+    char line[128];
+
+    while (fgets(line, sizeof(line), stdin)) {
+        // strip newline
+        line[strcspn(line, "\n")] = '\0';
+
+        if (strcmp(line, "DOC?") == 0) {
+            // pthread_mutex_lock(&doc->lock);
+            markdown_print(doc, stdout);
+            // pthread_mutex_unlock(&doc->lock);
+            fflush(stdout);
+        }
+        else if (strcmp(line, "LOG?") == 0) {
+            // pthread_mutex_lock(&doc->lock);
+            print_log(doc, stdout);
+            // pthread_mutex_unlock(&doc->lock);
+            fflush(stdout);
+        }
+        else if (strcmp(line, "QUIT") == 0) {
+            if (clients == 0) {
+                FILE *out = fopen("doc.md", "w");
+                if (!out) {
+                    perror("fopen doc.md");
+                } else {
+                    // dump the document under lock
+                    // pthread_mutex_lock(&doc->lock);
+                    markdown_print(doc, out);
+                    // pthread_mutex_unlock(&doc->lock);
+                    fclose(out);
+                    printf("Saved snapshot to doc.md\n");
+                    fflush(stdout);
+                }
+                exit(0);
+            } else {
+                printf("QUIT rejected, %d clients still connected.\n", clients);
+            }
+        }
+    }
+    return NULL;
 }
