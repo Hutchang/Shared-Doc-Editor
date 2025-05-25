@@ -173,8 +173,10 @@ void *input_thread_fn(void *arg) {
             continue;
         }
         // send to server
-        fputs(buf, WR);
-        fflush(WR);
+        if(len > 1){
+           fputs(buf, WR);
+        fflush(WR); 
+        }
 
         if (strncmp(buf, "DISCONNECT", 10) == 0) {
             fclose(WR);

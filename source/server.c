@@ -33,8 +33,41 @@ static long interval;
 static int clients;
 static bool updated;
 
+static void remove_client(client *c) {
+    if (c->prev) c->prev->next = c->next;
+    else         head_client       = c->next;
+    if (c->next) c->next->prev = c->prev;
+
+    free(c);
+}
+
+static client *find_client(pid_t pid) {
+    for (client *c = head_client; c; c = c->next) {
+        if (c->pid == pid) {
+            
+            return c;
+        }
+    }
+    return NULL;
+}
+
+static void add_client(pid_t pid, FILE *out) {
+    client *c = malloc(sizeof *c);
+    if (!c) return;  // OOM?
+
+    c->pid  = pid;
+    c->out  = out;
+    c->next = NULL;
+    c->prev = NULL;
+
+    // push onto head
+    c->next = head_client;
+    if (head_client) head_client->prev = c;
+    head_client = c;
+    
+}
+
 void *client_thread(void *arg) {
-    client *cur;
     pid_t client_pid = *((pid_t *)arg);
     free(arg);
     fflush(stdout);
@@ -126,13 +159,7 @@ void *client_thread(void *arg) {
 
         FILE *out = fdopen(fd_s2c, "w");
 
-        cur = head_client;
-        while(cur){
-            if(cur->pid == client_pid){
-                cur->out = out;
-                break;
-            }
-        }
+        add_client(client_pid, out);
 
         fprintf(out, "%s\n", found_role); //send role
         // Send document version and contents
@@ -160,7 +187,9 @@ void *client_thread(void *arg) {
                 continue;
             }
 
-            cmd[n - 1] = '\0';
+            if(n > 1){
+                cmd[n - 1] = '\0';
+            }
 
             char *log_command = malloc(n);
             memcpy(log_command, cmd, n);
@@ -168,7 +197,8 @@ void *client_thread(void *arg) {
             if (strcmp(cmd, "DISCONNECT") == 0) {
                 // clean up this client's FIFOs & state, then break
                 fprintf(stderr, "Client %s requested disconnect\n", username);
-                cur->out = NULL;
+                client *to_remove = find_client(client_pid);
+                remove_client(to_remove);
                 clients--;
                 free(log_command);
                 break;
@@ -197,7 +227,7 @@ void *client_thread(void *arg) {
                 free(log_command);
                 continue;
             }
-            else if(strcmp(found_role, "write") != 0){
+            else if(strcmp(found_role, "read") == 0){
                 add_log(doc, username, log_command, false, "UNAUTHORISED");
                 free(log_command);
                 updated = true;
@@ -402,22 +432,22 @@ void client_connect(pid_t client_pid) {
     pid_t *arg = malloc(sizeof(pid_t)); 
     *arg = client_pid;
 
-    client *new_client = malloc(sizeof(client));
-    new_client->pid = client_pid;
-    new_client->out = NULL;
+    // client *new_client = malloc(sizeof(client));
+    // new_client->pid = client_pid;
+    // new_client->out = NULL;
 
-    if(head_client == NULL){
-        head_client = new_client;
-    }
+    // if(head_client == NULL){
+    //     head_client = new_client;
+    // }
 
-    else{
-        client *cur = head_client;
-        while(cur->next){
-            cur = cur->next;
-        }
-        cur->next = new_client;
-        new_client->prev = cur;
-    }
+    // else{
+    //     client *cur = head_client;
+    //     while(cur->next){
+    //         cur = cur->next;
+    //     }
+    //     cur->next = new_client;
+    //     new_client->prev = cur;
+    // }
 
     if (pthread_create(&ptd, NULL, client_thread, arg) != 0) { 
         perror("pthread_create");
