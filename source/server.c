@@ -182,6 +182,7 @@ void *client_thread(void *arg) {
             else if(strcmp(found_role, "write") != 0){
                 add_log(doc, username, log_command, false, "UNAUTHORISED");
                 free(log_command);
+                updated = true;
                 continue;
             }
             else {

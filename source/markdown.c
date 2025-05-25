@@ -2224,7 +2224,7 @@ void add_log(document *doc, char *user, char* command, bool success, char *reaso
 
     edit->success = success;
 
-    if(edit->success){
+    if(!edit->success){
         edit->reason = malloc(strlen(reason) + 1);
         memcpy(edit->reason, reason, strlen(reason) + 1);
     }
