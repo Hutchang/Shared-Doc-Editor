@@ -76,7 +76,6 @@ int main(int argc, char **argv) {
         return 1;
     }
     
-    // Send username (newline-terminated)
     fprintf(WR, "%s", username);
     fflush(WR);
 

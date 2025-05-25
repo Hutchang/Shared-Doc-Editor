@@ -78,7 +78,9 @@ void *client_thread(void *arg) {
     ssize_t n = read(fd_c2s, username, sizeof(username) - 1);
     if (n > 0) {
         username[n] = '\0';
-        fflush(stdout);
+        if (n > 1 && username[n-1] == '\n') {
+            username[n-1] = '\0';
+        }
     }  
     if (n <= 0) {
         perror("read role");
@@ -320,6 +322,10 @@ void *client_thread(void *arg) {
                     }
                 }
 
+                if(!updated){
+                    updated = true;
+                }
+
                 add_log(doc, username, command, suc, reason);
 
             
@@ -335,7 +341,6 @@ void *client_thread(void *arg) {
     else {
         clients--;
         dprintf(fd_s2c, "Reject UNAUTHORISED\n");
-        fflush(stdout);
         sleep(1);
         close(fd_c2s);
         close(fd_s2c);
@@ -387,6 +392,7 @@ static void *broadcaster(void *arg) {
         // printf("version incremented\n");
         if(updated){
             markdown_increment_version(doc);
+            updated = false;
         }
         // NEED TO serialize and write EDIT/VERSION/END to all clients
     }

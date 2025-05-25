@@ -2277,6 +2277,7 @@ void print_log(document *doc, FILE *stream){
         }
 
         curr = curr->next;
+        fflush(stream);
     }
 }
 
