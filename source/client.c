@@ -311,14 +311,12 @@ void *listener_thread_fn(void *arg) {
         // 4) now `cmd_str` holds e.g. "INSERT 0 hello world"
         //    and `reason` (if non-NULL) holds e.g. "UNAUTHORISED"
         append_edit(cur_bucket, user, cmd_str, success, reason);
-    }
-    else if (strcmp(line, "END") == 0) {
-        // bucket complete
-    }
-    else {
-        // unexpected; echo
-        printf("%s\n", line);
-    }
+        }
+        else if (strcmp(line, "END") == 0) {
+            // bucket complete
+        }
+        
+        print_client_log(head, stdout);
     }
 
     fclose(RD);
