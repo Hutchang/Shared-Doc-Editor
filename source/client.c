@@ -314,9 +314,10 @@ void *listener_thread_fn(void *arg) {
         }
         else if (strcmp(line, "END") == 0) {
             // bucket complete
+            print_client_log(head, stdout);
         }
         
-        print_client_log(head, stdout);
+        // print_client_log(head, stdout);
     }
 
     fclose(RD);
