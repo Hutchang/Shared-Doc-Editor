@@ -314,6 +314,7 @@ void *listener_thread_fn(void *arg) {
         }
         else if (strcmp(line, "END") == 0) {
             // bucket complete
+            printf("reaached end\n");
             print_client_log(head, stdout);
         }
         
