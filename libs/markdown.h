@@ -55,7 +55,6 @@ typedef enum {
     UNKNOWN_ERROR
 } markdown_status;
 
-const char *markdown_status_string(markdown_status status);
 
 bool has_newline(char *data, size_t length, bool rev);
 chunk *check_prev(bool *newline, bool *ordered, bool *unordered, chunk *node);

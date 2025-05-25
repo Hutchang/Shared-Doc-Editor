@@ -174,17 +174,6 @@ void reorder_following(chunk *c, size_t count_start){
     }
 }
 
-const char *markdown_status_string(markdown_status status) {
-    switch (status) {
-        case SUCCESS: return "SUCCESS";
-        case OUTDATED_VERSION: return "OUTDATED_VERSION";
-        case INVALID_POSITION: return "INVALID_POSITION";
-        case EMPTY_CONTENT: return "EMPTY_CONTENT";
-        case MEMORY_ERROR: return "MEMORY_ERROR";
-        case UNKNOWN_ERROR: return "UNKNOWN_ERROR";
-        default: return "UNKNOWN_STATUS";
-    }
-}
 
 // === Init and Free and Clone ===
 document *markdown_init(void) {
