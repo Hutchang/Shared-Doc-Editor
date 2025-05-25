@@ -152,17 +152,20 @@ void *client_thread(void *arg) {
                 // clean up this client's FIFOs & state, then break
                 fprintf(stderr, "Client %s requested disconnect\n", username);
                 clients--;
+                free(log_command);
                 break;
             }
 
             else if (strcmp(cmd, "LOG?") == 0){
                 print_log(doc, out);
                 fflush(out);
+                free(log_command);
                 continue;
             }
             else if(strcmp(cmd, "PERM?") == 0){
                 fprintf(out, "%s\n", found_role);
                 fflush(out);
+                free(log_command);
                 continue;
             }
 
@@ -173,11 +176,12 @@ void *client_thread(void *arg) {
                 fprintf(out, "\n");
                 fflush(out);
                 //free(text);
+                free(log_command);
                 continue;
             }
             else if(strcmp(found_role, "write") != 0){
-                
                 add_log(doc, username, log_command, false, "UNAUTHORISED");
+                free(log_command);
                 continue;
             }
             else {
@@ -335,6 +339,7 @@ void *client_thread(void *arg) {
                 }
 
                 add_log(doc, username, log_command, suc, reason);
+                free(log_command);
 
             
             }

@@ -2267,17 +2267,44 @@ void print_log(document *doc, FILE *stream){
                         e->user,
                         e->command);
             } else {
-                fprintf(stream, "EDIT %s %s REJECT %s\n",
+                fprintf(stream, "EDIT %s %s Reject %s\n",
                         e->user,
                         e->command,
                         e->reason ? e->reason : "(no reason)");
             }
             e = e->next;
         }
+        fprintf(stream, "END\n");
+
 
         curr = curr->next;
         fflush(stream);
     }
+}
+
+void print_pending(document *doc, FILE *stream){
+    if(!doc->pending) return;
+
+    fprintf(stream, "VERSION %" PRIu64 "\n", doc->pending->version);
+
+    // All edits in this version
+    edit_log_entry *e = doc->pending->head_entry;
+    while (e) {
+        if (e->success) {
+            fprintf(stream, "EDIT %s %s SUCCESS\n",
+                    e->user,
+                    e->command);
+        } else {
+            fprintf(stream, "EDIT %s %s Reject %s\n",
+                    e->user,
+                    e->command,
+                    e->reason ? e->reason : "(no reason)");
+        }
+        e = e->next;
+    }
+    fprintf(stream, "END\n");
+    fflush(stream);
+    
 }
 
 // === Versioning ===
